@@ -21,6 +21,7 @@
 //! (checked from a Mac with `make check-windows`).
 
 pub mod background;
+pub mod brain_process;
 pub mod frame;
 pub mod hooks;
 pub mod keys;

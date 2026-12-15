@@ -1,0 +1,122 @@
+//! Ownership of the local Python sidecar. Does not attach to an existing
+//! listener or declare readiness: the desktop must establish an authenticated
+//! session before sharing media. Only this object's own child is stopped.
+//! No shell, no PATH lookup, no secrets in arguments or captured logs.
+
+use std::io;
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub struct BrainProcess {
+    child: Child,
+}
+
+fn launch_command(python: &Path, port: u16, provider: &str) -> io::Result<Command> {
+    if !python.is_absolute() || !python.is_file() || port == 0 || provider.trim().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "an absolute Python executable, nonzero port and provider are required",
+        ));
+    }
+    let mut cmd = Command::new(python);
+    cmd.args(["-I", "-B", "-u", "-m", "freefall.cli", "serve", "--host", "127.0.0.1", "--port"])
+        .arg(port.to_string())
+        .arg("--provider")
+        .arg(provider)
+        .env("FREEFALL_EXIT_WITH_APP", "1")
+        .current_dir(python.parent().expect("absolute executable has a parent"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Ok(cmd)
+}
+
+impl BrainProcess {
+    /// Launch a user-selected trusted interpreter (or the installed bundled
+    /// interpreter). The caller owns credential selection and connection
+    /// readiness; this function does not accept an external brain endpoint.
+    pub fn spawn(python: &Path, port: u16, provider: &str) -> io::Result<Self> {
+        Ok(Self {
+            child: launch_command(python, port, provider)?.spawn()?,
+        })
+    }
+
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
+
+    /// Close the lifetime pipe first; the Python brain watches EOF. If it
+    /// doesn't exit in the grace period, kill only the child we spawned.
+    pub fn stop(&mut self, grace: Duration) -> io::Result<ExitStatus> {
+        drop(self.child.stdin.take());
+        let start = Instant::now();
+        loop {
+            if let Some(status) = self.child.try_wait()? {
+                return Ok(status);
+            }
+            if start.elapsed() >= grace {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        if let Err(error) = self.child.kill() {
+            if let Some(status) = self.child.try_wait()? {
+                return Ok(status);
+            }
+            return Err(error);
+        }
+        self.child.wait()
+    }
+}
+
+impl Drop for BrainProcess {
+    fn drop(&mut self) {
+        let _ = self.stop(Duration::from_millis(250));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_is_local_and_has_lifetime_pipe_flag() {
+        let executable = std::env::current_exe().unwrap();
+        let cmd = launch_command(&executable, 8765, "fake:demo").unwrap();
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "-I",
+                "-B",
+                "-u",
+                "-m",
+                "freefall.cli",
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "8765",
+                "--provider",
+                "fake:demo"
+            ]
+        );
+        assert_eq!(cmd.get_program(), executable.as_os_str());
+        assert!(cmd.get_envs().any(|(key, value)| {
+            key == "FREEFALL_EXIT_WITH_APP" && value.is_some_and(|v| v == "1")
+        }));
+    }
+
+    #[test]
+    fn invalid_launch_inputs_are_rejected() {
+        let exe = std::env::current_exe().unwrap();
+        assert!(launch_command(Path::new("python.exe"), 8765, "fake:demo").is_err());
+        assert!(launch_command(&exe, 0, "fake:demo").is_err());
+        assert!(launch_command(&exe, 8765, " ").is_err());
+    }
+}
