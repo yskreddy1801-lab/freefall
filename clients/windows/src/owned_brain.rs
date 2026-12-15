@@ -154,7 +154,10 @@ impl OwnedBrain {
                 if cancelled() {
                     return Err("desktop startup cancelled".into());
                 }
-                return Ok(OwnedTransport { connection, owner: self });
+                return Ok(OwnedTransport {
+                    connection,
+                    owner: self,
+                });
             }
             self.ensure_running()?;
             std::thread::sleep(remaining.min(Duration::from_millis(50)));
