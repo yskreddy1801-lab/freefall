@@ -22,6 +22,7 @@
 
 pub mod background;
 pub mod brain_process;
+pub mod desktop_session;
 pub mod frame;
 pub mod hooks;
 pub mod keys;

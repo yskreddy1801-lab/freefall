@@ -216,6 +216,13 @@ fn private_capture_stops_for_good_when_the_pid_is_reused() {
     assert!(brain.idle(), "nothing sent after the guard tripped");
     assert_eq!(*h.grabs.borrow(), 2);
     assert!(c.log.iter().any(|l| l.contains("pid was reused")));
+    let results = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "after", "line": "click 10 10", "frame_seq": 1, "mode": "dry-run"}]),
+    );
+    assert_eq!(results[0]["error"], json!("bad_command: capture scope invalidated"));
+    assert!(h.posted.borrow().is_empty());
 }
 
 #[test]

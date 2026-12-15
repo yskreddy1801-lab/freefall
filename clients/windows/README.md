@@ -131,3 +131,13 @@ must not be treated as proof that a listening port belongs to our child.
 
 For the independent migration's status and validation entry point, see
 [Windows migration status](../../docs/windows-migration-status.md).
+
+## Desktop session controller (development)
+
+`src/desktop_session.rs` is the owner-thread session lifecycle for the future
+GUI. It requires an explicit capture decision and a caller-verified transport,
+starts without capturing, and refuses requests until a frame is available.
+The controller closes on capture loss, transport failure or Stop; it does not
+enable Background or Drive, open devices, or provide native UI. Run it on a
+dedicated OS backend owner thread, never on the GUI event thread. Session
+peer authentication and desktop wiring are still release blockers.

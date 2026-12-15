@@ -477,6 +477,12 @@ impl<T: Transport> Client<T> {
         if self.stopped {
             return Err("bad_command: stopped by the user".into());
         }
+        if self.session.is_none() {
+            return Err("bad_command: session not started".into());
+        }
+        if self.guard.tripped().is_some() {
+            return Err("bad_command: capture scope invalidated".into());
+        }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
