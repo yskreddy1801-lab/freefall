@@ -126,3 +126,18 @@ def test_a_windows_session_plans_ctrl_end_to_end():
 
     lines = asyncio.run(run())
     assert lines == ["press control+="], lines
+
+
+@pytest.mark.parametrize("host", ["darwin", "win32"])
+def test_delete_key_uses_client_platform_and_instant_round_trips(monkeypatch, host):
+    from freefall.commands import LineParser
+
+    monkeypatch.setattr(platforms, "sys", SimpleNamespace(platform=host))
+    for platform, expected in (("macos", "delete"), ("windows", "forwarddelete")):
+        command = parse_line("press shift+delete", platform=platform)
+        assert command.args["keys"] == ["shift", expected]
+        parser = LineParser(platform=platform)
+        assert parser.feed("hold delete\n")[0].args["key"] == expected
+        backspace = instant.match("press backspace", platform=platform)
+        line = instant.plan(backspace, 100, 100)[0]
+        assert parse_line(line, platform=platform).args["keys"] == ["delete"]

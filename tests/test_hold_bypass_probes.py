@@ -58,13 +58,13 @@ def gate(platform="macos", **kw):
 
 
 async def in_order(g, lines):
-    return [await g.check(parse_line(line)) for line in lines]
+    return [await g.check(parse_line(line, platform=g.platform)) for line in lines]
 
 
 async def streamed(g, lines):
     """Assess every line at once, before any has run, then finalize in
     order: what the brain does with a streamed turn."""
-    cmds = [parse_line(line) for line in lines]
+    cmds = [parse_line(line, platform=g.platform) for line in lines]
     assessed = await asyncio.gather(*(g.assess(c) for c in cmds))
     return [await g.finalize(c, v) for c, v in zip(cmds, assessed)]
 
@@ -99,7 +99,7 @@ def test_holding_a_key_that_is_not_a_modifier_gets_a_risk_check():
         for line in ("hold cmd", "hold shift", "hold up", "release all"):
             assert (await g.check(parse_line(line))).action == "allow"
         assert decider.calls == []
-        held = await g.check(parse_line("hold delete"), None, "Task: clear the list")  # nothing else held
+        held = await g.check(parse_line("hold delete", platform=g.platform), None, "Task: clear the list")  # nothing else held
         return decider.calls, held
 
     calls, held = asyncio.run(go())
@@ -126,7 +126,7 @@ def wire_check(reported, lines, confirmations=True):
                 return False
 
             g.confirm = confirm
-            return [await g.check(parse_line(line)) for line in lines], asked
+            return [await g.check(parse_line(line, platform=g.platform)) for line in lines], asked
         finally:
             s.tasks.close()
 
@@ -171,9 +171,9 @@ def test_letting_go_of_cmd_first_leaves_a_plain_delete(release):
 def test_a_declined_hold_is_not_held():
     async def go():
         g = gate()
-        await g.check(parse_line("hold delete"))
+        await g.check(parse_line("hold delete", platform=g.platform))
         declined = await g.check(parse_line("hold cmd"))  # asks (cmd joins delete), nobody confirms
-        return declined, g.held, await g.check(parse_line("release delete"))
+        return declined, g.held, await g.check(parse_line("release delete", platform=g.platform))
 
     declined, held, _ = asyncio.run(go())
     assert declined.action == "deny" and "cmd" not in held

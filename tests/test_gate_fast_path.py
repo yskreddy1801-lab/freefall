@@ -32,11 +32,11 @@ def risk_calls(d: FakeDecider) -> int:
     return sum("risk" in c["questions"] for c in d.calls)
 
 
-async def assess(line, *els, gate=None, decider=None, **kw):
+async def assess(line, *els, gate=None, decider=None, platform=None, **kw):
     d = decider or FakeDecider({"risk": 0})
-    g = gate or SafetyGate(d)
+    g = gate or SafetyGate(d, platform=platform)
     t = parse_table(payload(*els)) if els else None
-    v = await g.assess(parse_line(line, elements=t), None, "Task: x", **kw)
+    v = await g.assess(parse_line(line, elements=t, platform=g.platform), None, "Task: x", **kw)
     return v, d
 
 
@@ -287,7 +287,7 @@ def test_line_breaks_still_ask_by_rule():
 
 def test_held_keys_turn_typing_into_chords_and_are_never_fast():
     # hold cmd, type "d" with shift held is Mail's Send: the chord rule asks.
-    v, _ = asyncio.run(assess('type #1 "d"', FIELD, held={"cmd", "shift"}))
+    v, _ = asyncio.run(assess('type #1 "d"', FIELD, held={"cmd", "shift"}, platform="macos"))
     assert v.action == "confirm" and not v.fast
     v, d = asyncio.run(assess('type #1 "x"', FIELD, held={"shift"}))  # no chord, but still no fast path
     assert not v.fast and risk_calls(d) == 1

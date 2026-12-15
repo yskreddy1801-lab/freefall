@@ -516,7 +516,12 @@ class LiveAgent:
             parts.append(resolved[pos:])
             resolved = "".join(parts)
         frame = self.s.ring.newest()
-        p = parse_line(resolved, width=frame.width if frame else None, height=frame.height if frame else None)
+        p = parse_line(
+            resolved,
+            width=frame.width if frame else None,
+            height=frame.height if frame else None,
+            platform=getattr(self.s, "platform", None),
+        )
         if isinstance(p, Rejected):
             return None, f"bad line {line!r}: {p.reason}"
         if p is None:
