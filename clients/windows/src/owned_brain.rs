@@ -5,10 +5,10 @@
 use std::fmt::Write;
 use std::net::{SocketAddr, SocketAddrV4, TcpStream};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use freefall_client_core::protocol::SESSION_PATH;
-use freefall_client_core::transport::WsTransport;
+use freefall_client_core::transport::{Incoming, Transport, WsTransport};
 use windows::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, TCP_TABLE_OWNER_PID_CONNECTIONS};
 use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
 
@@ -132,6 +132,60 @@ impl OwnedBrain {
         let transport = WsTransport::connect_verified(&url, timeout, &self.token, |stream| owns_connection(stream, pid))?;
         self.ensure_running()?;
         Ok(transport)
+    }
+
+    /// Keep the child and its authenticated connection in one object.
+    /// Startup is bounded and cooperatively cancellable; no fallback to an
+    /// unverified connection. A slow individual handshake is still bounded
+    /// by the socket timeout, not an immediate cancellation primitive.
+    pub fn into_transport(
+        mut self,
+        budget: Duration,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<OwnedTransport, String> {
+        let start = Instant::now();
+        loop {
+            if cancelled() {
+                return Err("desktop startup cancelled".into());
+            }
+            let remaining = budget.saturating_sub(start.elapsed());
+            if remaining.is_zero() {
+                return Err("owned brain startup deadline exceeded".into());
+            }
+            self.ensure_running()?;
+            if let Ok(connection) = self.connect(remaining.min(Duration::from_millis(500))) {
+                if cancelled() {
+                    return Err("desktop startup cancelled".into());
+                }
+                return Ok(OwnedTransport { connection, owner: self });
+            }
+            self.ensure_running()?;
+            std::thread::sleep(remaining.min(Duration::from_millis(50)));
+        }
+    }
+}
+
+/// Field order closes the WebSocket before terminating the child. The
+/// credential never leaves the owner except for the verified handshake.
+pub struct OwnedTransport {
+    connection: WsTransport,
+    owner: OwnedBrain,
+}
+
+impl Transport for OwnedTransport {
+    fn send_text(&mut self, text: String) -> Result<(), String> {
+        self.owner.ensure_running()?;
+        self.connection.send_text(text)
+    }
+
+    fn send_binary(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        self.owner.ensure_running()?;
+        self.connection.send_binary(bytes)
+    }
+
+    fn recv(&mut self, timeout: Duration) -> Result<Option<Incoming>, String> {
+        self.owner.ensure_running()?;
+        self.connection.recv(timeout)
     }
 }
 

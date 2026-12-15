@@ -162,3 +162,9 @@ session and worker are closed. A failed check never falls back to an ordinary
 connection. Same-user malware or administrators are outside this boundary;
 this is not an encrypted transport. The legacy CLI and MCP control paths are
 unchanged. GUI wiring and native validation remain outstanding.
+
+`desktop_runtime.rs` is the native desktop factory. It accepts an explicitly
+approved, already resolved capture scope and starts only DryRun mode. The
+worker owns the authenticated sidecar, COM apartment, capture and hooks.
+Stopping or faulting closes the connection and reaps the child before the
+worker exits. No provider, screen or microphone is started by a GUI yet.

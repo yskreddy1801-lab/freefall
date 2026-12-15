@@ -31,6 +31,17 @@ impl DesktopWorker {
         T: Transport + 'static,
         F: FnOnce() -> Result<DesktopSession<T>, String> + Send + 'static,
     {
+        Self::spawn_scoped(move |_| factory().map(|session| (session, ())))
+    }
+
+    /// Create thread-affine resources on the worker. The lifetime guard is
+    /// dropped only after the session and all its backends are destroyed.
+    pub(crate) fn spawn_scoped<T, F, G>(factory: F) -> Result<Self, String>
+    where
+        T: Transport + 'static,
+        F: FnOnce(&AtomicBool) -> Result<(DesktopSession<T>, G), String> + Send + 'static,
+        G: 'static,
+    {
         let (requests, input) = mpsc::sync_channel(REQUEST_CAPACITY);
         let (output, updates) = mpsc::sync_channel(UPDATE_CAPACITY);
         let stopping = Arc::new(AtomicBool::new(false));
@@ -44,10 +55,12 @@ impl DesktopWorker {
                     if stop_flag.load(Ordering::Acquire) {
                         return Ok(());
                     }
-                    let mut session = factory()?;
+                    let (mut session, guard) = factory(&stop_flag)?;
                     let outcome = run(&mut session, &input, &output, &stop_flag, &ready_flag);
                     ready_flag.store(false, Ordering::Release);
                     let cleanup = session.stop();
+                    drop(session);
+                    drop(guard);
                     outcome.and(cleanup)
                 })();
                 ready_flag.store(false, Ordering::Release);
@@ -211,6 +224,51 @@ mod tests {
             assert!(Instant::now() < deadline, "transport did not close");
         }
         assert!(worker.try_finish().is_none());
+    }
+
+    #[test]
+    fn scoped_resources_are_destroyed_on_the_worker() {
+        struct Guard(std::sync::mpsc::Sender<std::thread::ThreadId>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = self.0.send(thread::current().id());
+            }
+        }
+        let (transport, mut brain) = mem_pair();
+        let created = SessionCreated {
+            session: "scoped-test".into(),
+            brain: "fake".into(),
+            provider: None,
+            decider: None,
+        };
+        brain
+            .send_text(encode(ev::SESSION_CREATED, Some("scoped-test"), 0.0, 1, &created))
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
+        let mut worker = DesktopWorker::spawn_scoped(move |_| {
+            let guard = Guard(tx);
+            started_tx.send(thread::current().id()).unwrap();
+            let (backends, _) = fakes::backends(None);
+            let session = DesktopSession::start(
+                transport,
+                backends,
+                Mode::DryRun,
+                CaptureScope::FullScreen { display: 1 },
+                CaptureDecision::Approved,
+                Box::new(Vec::new),
+            )?;
+            Ok((session, guard))
+        })
+        .unwrap();
+        let owner = started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        worker.request_stop();
+        finish(&mut worker).unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), owner);
+        assert_ne!(owner, thread::current().id());
+        while !matches!(brain.recv(Duration::from_millis(200)).unwrap(), Some(Incoming::Closed)) {
+            // The fake brain gets the session create and, optionally, a frame.
+        }
     }
 
     #[test]
