@@ -17,6 +17,8 @@ jobs:
   preview:
     runs-on: windows-latest
     timeout-minutes: 30
+    outputs:
+      committed: ${{ steps.lock.outputs.committed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -44,6 +46,16 @@ jobs:
             cargo +1.98.1 generate-lockfile --manifest-path $manifest
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             "Lockfile generated for review. Native compilation NOT executed." >> $env:GITHUB_STEP_SUMMARY
+            # Public dependency metadata only. No environment, config or credentials.
+            # Chunked transfer lets a read-only log client recover the exact bytes.
+            $file = 'clients/windows-desktop/src-tauri/Cargo.lock'
+            $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+            Write-Host "DESKTOP_LOCK_SHA256 $digest"
+            $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $file).Path))
+            for ($i = 0; $i -lt $encoded.Length; $i += 1024) {
+              $length = [Math]::Min(1024, $encoded.Length - $i)
+              Write-Host "DESKTOP_LOCK_PART $i $($encoded.Substring($i, $length))"
+            }
           }
       - name: Export lockfile for dependency review
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -51,7 +63,41 @@ jobs:
           name: desktop-preview-lockfile
           path: clients/windows-desktop/src-tauri/Cargo.lock
           if-no-files-found: error
+
+  audit:
+    needs: preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: desktop-preview-lockfile
+          path: clients/windows-desktop/src-tauri
+      - name: Install pinned security tooling
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --no-self-update
+          scripts/ci/tools.sh
+      - name: Audit exact Windows dependency graph
+        run: |
+          export PATH="$(rustup which --toolchain 1.98.1 cargo | xargs dirname):$PATH"
+          .tools/bin/cargo-deny --manifest-path clients/windows-desktop/src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc check --config clients/deny.toml
+
+  compile:
+    needs: [preview, audit]
+    if: needs.preview.outputs.committed == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.98.1 --profile minimal --no-self-update
       - name: Compile and test committed dependency graph
-        if: steps.lock.outputs.committed == 'true'
-        shell: pwsh
         run: cargo +1.98.1 test --locked --manifest-path clients/windows-desktop/src-tauri/Cargo.toml

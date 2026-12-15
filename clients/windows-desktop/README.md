@@ -35,3 +35,12 @@ and IPC permission rejection), dependency audit, and a locked build before
 native integration. Provider configuration, scope picker, native consent,
 authenticated sidecar, real audio, guide overlays, acting modes and MSI
 integration remain release work.
+
+## Independent dependency gate
+
+The first Windows preview job resolves and exports its lockfile. The audit
+job downloads that exact artifact and checks the Windows graph against the
+existing Rust advisory, license and source policy using the pinned cargo-deny
+tool. Native compilation is a separate job gated on the audit succeeding and
+on Cargo.lock being committed. An initial resolution-only run is not evidence
+of a successful native build. No audit exceptions are introduced here.
