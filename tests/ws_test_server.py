@@ -22,20 +22,22 @@ def socket_dir() -> TemporaryDirectory:
 
 
 @asynccontextmanager
-async def ws_endpoint(handler, path):
+async def ws_endpoint(handler, path, **server_options):
     """Serve `handler` and yield a connect(uri) factory."""
     if sys.platform != "win32":
-        async with unix_serve(handler, str(path)):
-            yield lambda uri: unix_connect(str(path), uri=uri)
+        async with unix_serve(handler, str(path), **server_options):
+            yield lambda uri, **options: unix_connect(str(path), uri=uri, **options)
         return
 
-    async with serve(handler, "127.0.0.1", 0) as server:
+    async with serve(handler, "127.0.0.1", 0, **server_options) as server:
         port = server.sockets[0].getsockname()[1]
 
-        def connect_to(uri: str):
+        def connect_to(uri: str, **options):
             parts = urlsplit(uri)
             return connect(
-                urlunsplit((parts.scheme, f"127.0.0.1:{port}", parts.path, parts.query, parts.fragment)), proxy=None
+                urlunsplit((parts.scheme, f"127.0.0.1:{port}", parts.path, parts.query, parts.fragment)),
+                proxy=None,
+                **options,
             )
 
         yield connect_to

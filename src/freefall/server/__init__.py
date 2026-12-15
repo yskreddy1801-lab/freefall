@@ -15,6 +15,7 @@ import secrets
 import struct
 import sys
 import tempfile
+from http import HTTPStatus
 from pathlib import Path
 
 from websockets.asyncio.server import serve as listen
@@ -42,9 +43,23 @@ def socket_path(port):
 
 
 class Hub:
-    def __init__(self, cfg):
+    def __init__(self, cfg, *, session_token=None):
         self.cfg = cfg
         self.sessions = set()
+        if session_token is not None and (
+            len(session_token) != 64 or any(ch not in "0123456789abcdef" for ch in session_token)
+        ):
+            raise ValueError("invalid desktop session credential")
+        self._session_token = session_token
+
+    def authorize_handshake(self, connection, request):
+        if self._session_token is None:
+            return None
+        values = request.headers.get_all("Authorization")
+        expected = "Bearer " + self._session_token
+        if len(values) != 1 or not values[0].isascii() or not hmac.compare_digest(values[0], expected):
+            return connection.respond(HTTPStatus.UNAUTHORIZED, "Desktop session authorization required")
+        return None
 
     async def websocket(self, ws):
         if ws.request.path != "/v1/session":
@@ -175,10 +190,22 @@ def ws_logger() -> logging.Logger:
     return log
 
 
-async def serve(host, port, cfg):
-    hub = Hub(cfg)
+async def serve(host, port, cfg, *, session_token=None):
+    hub = Hub(cfg, session_token=session_token)
+    if session_token is not None and host != "127.0.0.1":
+        raise ValueError("desktop sessions require IPv4 loopback")
     path = socket_path(port)
-    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
+    logger = ws_logger()
+    options = {}
+    if session_token is not None:
+        # WebSocket debug tracing may include Authorization headers.
+        logger = logging.getLogger("freefall.server.desktop")
+        logger.setLevel(logging.WARNING)
+        logger.propagate = False
+        if not logger.handlers:
+            logger.addHandler(logging.NullHandler())
+        options["process_request"] = hub.authorize_handshake
+    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=logger, **options):
         if sys.platform == "win32":
             control = await _start_windows_control(hub, path)
         else:

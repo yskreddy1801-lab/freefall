@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sys
+import secrets
 from contextlib import asynccontextmanager
 from io import BytesIO
 
@@ -10,7 +11,8 @@ import pytest
 from PIL import Image
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from ws_test_server import socket_dir, ws_connection
+from websockets.exceptions import InvalidStatus
+from ws_test_server import socket_dir, ws_connection, ws_endpoint
 
 from freefall.config import Config
 from freefall.mcp import build
@@ -616,3 +618,32 @@ def test_push_to_talk_over_the_cap_says_so_and_sends_nothing(monkeypatch):
 
     asyncio.run(run())
     assert sent == []
+
+
+def test_owned_brain_rejects_missing_wrong_and_duplicate_credentials():
+    async def run():
+        token = secrets.token_hex(32)
+        hub = Hub(Config(provider="fake", decider="fake"), session_token=token)
+        uri = "ws://localhost/v1/session"
+        with socket_dir() as tmp:
+            async with ws_endpoint(hub.websocket, tmp + "/ws", process_request=hub.authorize_handshake) as connect:
+                for headers in (
+                    [],
+                    [("Authorization", "Bearer " + secrets.token_hex(32))],
+                    [("Authorization", "Bearer " + token), ("Authorization", "Bearer " + token)],
+                ):
+                    with pytest.raises(InvalidStatus) as exc:
+                        async with connect(uri, additional_headers=headers):
+                            pytest.fail("unauthorized handshake succeeded")
+                    assert exc.value.response.status_code == 401
+                    assert not hub.sessions
+                async with connect(uri, additional_headers={"Authorization": "Bearer " + token}) as ws:
+                    await send(ws, "session.create", mode="dry-run", modes=["dry-run"])
+                    await until(ws, "session.created", brain="freefall/0.2")
+
+    asyncio.run(run())
+
+
+def test_owned_brain_refuses_invalid_launch_credential():
+    with pytest.raises(ValueError, match="invalid desktop session credential"):
+        Hub(Config(provider="fake", decider="fake"), session_token="")
