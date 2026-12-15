@@ -64,3 +64,19 @@ all-platform lockfile. The audit verifies the committed lockfile was not
 changed by artifact download. Both review findings and the actual Windows
 build graph must be reconciled before release. No dependency is assumed to be
 unreachable simply because it is commonly used on Linux.
+
+### Cross-platform lockfile integrity
+
+Run 49640300309 failed before cargo-deny executed: the Windows checkout
+exported different line endings from the Linux checkout. All 4,041 removed
+and added lines compared identically after stripping line-ending carriage
+returns. The committed lockfile already uses LF. A scoped .gitattributes
+entry enforces LF on every checkout, and raw Git blob hashes are compared
+before export and after download. No whitespace-ignore option or relaxation
+of the dependency policy is used.
+
+The Windows inventory from that run contained 228 distinct crate entries
+(after deduplicating Cargo's repeated-node markers). None of dbus,
+libdbus-sys or target-lexicon occurred in that inventory. It did include
+BSD-3-Clause, MPL-2.0 and Zlib declarations outside the current narrow Rust
+allowlist; those require policy/release review, not silent exceptions.

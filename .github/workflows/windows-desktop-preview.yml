@@ -57,6 +57,16 @@ jobs:
               Write-Host "DESKTOP_LOCK_PART $i $($encoded.Substring($i, $length))"
             }
           }
+      - name: Verify committed lockfile bytes before export
+        if: steps.lock.outputs.committed == 'true'
+        shell: pwsh
+        run: |
+          $file = 'clients/windows-desktop/src-tauri/Cargo.lock'
+          $expected = git rev-parse "HEAD:$file"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $actual = git hash-object --no-filters -- $file
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($actual -ne $expected) { throw 'Lockfile bytes differ from checked-out commit' }
       - name: Inventory exact Windows dependencies
         shell: pwsh
         run: |
@@ -94,7 +104,9 @@ jobs:
           path: clients/windows-desktop/src-tauri
       - name: Verify exported lockfile matches the checked-out commit
         if: needs.preview.outputs.committed == 'true'
-        run: git diff --exit-code -- clients/windows-desktop/src-tauri/Cargo.lock
+        run: |
+          file=clients/windows-desktop/src-tauri/Cargo.lock
+          test "$(git hash-object --no-filters -- "$file")" = "$(git rev-parse "HEAD:$file")"
       - name: Install pinned security tooling
         run: |
           rustup toolchain install 1.98.1 --profile minimal --no-self-update
