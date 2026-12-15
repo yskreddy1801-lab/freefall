@@ -99,7 +99,8 @@ def test_holding_a_key_that_is_not_a_modifier_gets_a_risk_check():
         for line in ("hold cmd", "hold shift", "hold up", "release all"):
             assert (await g.check(parse_line(line))).action == "allow"
         assert decider.calls == []
-        held = await g.check(parse_line("hold delete", platform=g.platform), None, "Task: clear the list")  # nothing else held
+        # Nothing else is held.
+        held = await g.check(parse_line("hold delete", platform=g.platform), None, "Task: clear the list")
         return decider.calls, held
 
     calls, held = asyncio.run(go())

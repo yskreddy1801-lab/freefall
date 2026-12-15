@@ -144,8 +144,11 @@ class AppNotes:
         """Serialize the full read-modify-write across threads and processes.
         POSIX uses flock; Windows uses a CRT byte-range lock on the persistent
         sibling lock file. Never continue unlocked if acquisition fails."""
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(self.path.with_name(self.path.name + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd = os.open(self.path.with_name(self.path.name + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError as exc:
+            raise AppNotesError(f"cannot open notes lock: {exc}") from exc
         try:
             if fcntl is None:
                 # LK_LOCK retries once per second for up to ten attempts.
@@ -155,6 +158,8 @@ class AppNotes:
             else:
                 fcntl.flock(fd, fcntl.LOCK_EX)
             yield
+        except OSError as exc:
+            raise AppNotesError(f"cannot access notes: {exc}") from exc
         finally:
             os.close(fd)  # closing releases either OS lock
 

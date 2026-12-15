@@ -677,7 +677,12 @@ class LineParser:
                 p = grid_to_frame(p, self.width, self.height)
         else:
             p = parse_line(
-                line, width=self.width, height=self.height, index=self.count, elements=self.elements, platform=self.platform
+                line,
+                width=self.width,
+                height=self.height,
+                index=self.count,
+                elements=self.elements,
+                platform=self.platform,
             )
         if p is None:
             if stripped:
