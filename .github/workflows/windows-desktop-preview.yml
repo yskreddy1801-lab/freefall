@@ -1,0 +1,131 @@
+name: Windows desktop preview
+
+on:
+  pull_request:
+    paths:
+      - 'clients/windows-desktop/**'
+      - '.github/workflows/windows-desktop-preview.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      committed: ${{ steps.lock.outputs.committed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Frontend state tests and syntax
+        shell: pwsh
+        run: |
+          node --check clients/windows-desktop/frontend/app.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test clients/windows-desktop/tests/state.test.mjs
+      - name: Install pinned Rust toolchain
+        shell: pwsh
+        run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt --no-self-update
+      - name: Resolve reviewable dependency lockfile
+        id: lock
+        shell: pwsh
+        run: |
+          $manifest = 'clients/windows-desktop/src-tauri/Cargo.toml'
+          if (Test-Path 'clients/windows-desktop/src-tauri/Cargo.lock') {
+            "committed=true" >> $env:GITHUB_OUTPUT
+            cargo +1.98.1 metadata --locked --no-deps --manifest-path $manifest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            "committed=false" >> $env:GITHUB_OUTPUT
+            cargo +1.98.1 generate-lockfile --manifest-path $manifest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            "Lockfile generated for review. Native compilation NOT executed." >> $env:GITHUB_STEP_SUMMARY
+            # Public dependency metadata only. No environment, config or credentials.
+            # Chunked transfer lets a read-only log client recover the exact bytes.
+            $file = 'clients/windows-desktop/src-tauri/Cargo.lock'
+            $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+            Write-Host "DESKTOP_LOCK_SHA256 $digest"
+            $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $file).Path))
+            for ($i = 0; $i -lt $encoded.Length; $i += 1024) {
+              $length = [Math]::Min(1024, $encoded.Length - $i)
+              Write-Host "DESKTOP_LOCK_PART $i $($encoded.Substring($i, $length))"
+            }
+          }
+      - name: Verify committed lockfile bytes before export
+        if: steps.lock.outputs.committed == 'true'
+        shell: pwsh
+        run: |
+          $file = 'clients/windows-desktop/src-tauri/Cargo.lock'
+          $expected = git rev-parse "HEAD:$file"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $actual = git hash-object --no-filters -- $file
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($actual -ne $expected) { throw 'Lockfile bytes differ from checked-out commit' }
+      - name: Inventory exact Windows dependencies
+        shell: pwsh
+        run: |
+          $manifest = 'clients/windows-desktop/src-tauri/Cargo.toml'
+          cargo +1.98.1 tree --locked --manifest-path $manifest --target x86_64-pc-windows-msvc --edges normal,build,dev --prefix none --format '{p} | {l}' | Set-Content -Encoding utf8 windows-desktop-dependencies.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content windows-desktop-dependencies.txt | Sort-Object -Unique
+      - name: Export Windows dependency inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: desktop-preview-windows-dependencies
+          path: windows-desktop-dependencies.txt
+          if-no-files-found: error
+      - name: Export lockfile for dependency review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: desktop-preview-lockfile
+          path: clients/windows-desktop/src-tauri/Cargo.lock
+          if-no-files-found: error
+
+  audit:
+    needs: preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: desktop-preview-lockfile
+          path: clients/windows-desktop/src-tauri
+      - name: Verify exported lockfile matches the checked-out commit
+        if: needs.preview.outputs.committed == 'true'
+        run: |
+          file=clients/windows-desktop/src-tauri/Cargo.lock
+          test "$(git hash-object --no-filters -- "$file")" = "$(git rev-parse "HEAD:$file")"
+      - name: Install pinned security tooling
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --no-self-update
+          scripts/ci/tools.sh
+      - name: Audit exact Windows dependency graph
+        run: |
+          export PATH="$(rustup which --toolchain 1.98.1 cargo | xargs dirname):$PATH"
+          .tools/bin/cargo-deny --manifest-path clients/windows-desktop/src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc --config clients/deny.toml check
+
+  compile:
+    needs: [preview, audit]
+    if: needs.preview.outputs.committed == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.98.1 --profile minimal --no-self-update
+      - name: Compile and test committed dependency graph
+        run: cargo +1.98.1 test --locked --manifest-path clients/windows-desktop/src-tauri/Cargo.toml

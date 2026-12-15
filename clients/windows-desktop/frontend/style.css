@@ -1,0 +1,31 @@
+* { box-sizing: border-box; }
+:root { color-scheme: light dark; font-family: "Segoe UI", system-ui, sans-serif; color: #e8eef5; background: #10151d; }
+body { margin: 0; }
+main { max-width: 790px; padding: 26px 32px; margin: auto; }
+header, .heading, .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+header, .heading { justify-content: space-between; }
+.brand { font-size: 22px; font-weight: 700; letter-spacing: -0.04em; }
+.tag, .status { border: 1px solid #425165; border-radius: 6px; padding: 5px 9px; font-size: 12px; color: #bac9d9; }
+.intro { margin: 28px 0 22px; }
+.eyebrow { color: #9edbd6; font-size: 11px; letter-spacing: 0.13em; font-weight: 700; }
+h1 { font-size: clamp(26px, 5vw, 36px); letter-spacing: -0.04em; margin: 8px 0 10px; }
+h2 { font-size: 18px; margin: 0 0 12px; }
+h3 { font-size: 14px; margin: 20px 0 8px; }
+p { line-height: 1.5; color: #b9c7d6; margin: 0 0 13px; }
+.panel { border: 1px solid #344354; border-radius: 12px; background: #18212c; padding: 20px; margin-bottom: 16px; }
+.heading h2 { margin: 0; }
+.heading { margin-bottom: 12px; }
+.consent { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; line-height: 1.5; margin: 16px 0; }
+input { accent-color: #78d8cd; }
+button, textarea { font: inherit; }
+button { background: #a1e2da; color: #102d2b; border: 1px solid transparent; border-radius: 7px; font-weight: 600; padding: 10px 16px; cursor: pointer; }
+button.secondary { color: #e8eef5; background: transparent; border-color: #647388; }
+button:disabled { cursor: not-allowed; opacity: 0.48; }
+button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid #f6da8c; outline-offset: 3px; }
+textarea { display: block; width: 100%; color: #e8eef5; background: #10151d; border: 1px solid #506075; border-radius: 7px; padding: 12px; resize: vertical; margin-bottom: 10px; }
+#responses { max-height: 160px; overflow-y: auto; overflow-wrap: anywhere; }
+#responses p { background: #10151d; padding: 10px 12px; border-radius: 6px; }
+#error { color: #ffaaa0; font-size: 13px; margin-top: 8px; overflow-wrap: anywhere; }
+footer, .muted { color: #a7b7c9; font-size: 12px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 500px) { main { padding: 18px; } .panel { padding: 16px; } }
