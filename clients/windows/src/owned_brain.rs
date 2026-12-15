@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use freefall_client_core::protocol::SESSION_PATH;
 use freefall_client_core::transport::{Incoming, Transport, WsTransport};
 use windows::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, TCP_TABLE_OWNER_PID_CONNECTIONS};
-use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
+use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 
 use crate::brain_process::BrainProcess;
 
@@ -129,7 +129,8 @@ impl OwnedBrain {
         self.ensure_running()?;
         let pid = self.child.id();
         let url = format!("ws://127.0.0.1:{}{SESSION_PATH}", self.port);
-        let transport = WsTransport::connect_verified(&url, timeout, &self.token, |stream| owns_connection(stream, pid))?;
+        let transport =
+            WsTransport::connect_verified(&url, timeout, &self.token, |stream| owns_connection(stream, pid))?;
         self.ensure_running()?;
         Ok(transport)
     }
@@ -138,11 +139,7 @@ impl OwnedBrain {
     /// Startup is bounded and cooperatively cancellable; no fallback to an
     /// unverified connection. A slow individual handshake is still bounded
     /// by the socket timeout, not an immediate cancellation primitive.
-    pub fn into_transport(
-        mut self,
-        budget: Duration,
-        cancelled: impl Fn() -> bool,
-    ) -> Result<OwnedTransport, String> {
+    pub fn into_transport(mut self, budget: Duration, cancelled: impl Fn() -> bool) -> Result<OwnedTransport, String> {
         let start = Instant::now();
         loop {
             if cancelled() {
