@@ -13,23 +13,22 @@ plugins are installed. Model text is rendered via textContent.
 
 ## Development verification
 
-The direct Tauri versions are pinned, but **Cargo.lock is not generated yet**.
+The direct Tauri versions and the generated Cargo.lock are pinned.
 This separate workspace deliberately does not modify clients/Cargo.lock.
-Before enabling or merging this application, generate and review its lockfile
-on a Windows build environment, scan transitive dependencies and licenses,
-then run locked build and test commands. Tauri needs MSVC and WebView2.
+Before enabling or merging this application, the locked dependency graph must
+pass its independent advisory, source and license audit, and its native build
+and test commands must succeed. Tauri needs MSVC and WebView2.
 
 From the repository root:
 
 ```powershell
 node --test clients/windows-desktop/tests/state.test.mjs
-cargo +1.98.1 generate-lockfile --manifest-path clients/windows-desktop/src-tauri/Cargo.toml
 cargo +1.98.1 test --locked --manifest-path clients/windows-desktop/src-tauri/Cargo.toml
 cargo +1.98.1 run --locked --manifest-path clients/windows-desktop/src-tauri/Cargo.toml
 ```
 
-Do not distribute this preview. Bundling is disabled. Existing CI tests the
-parent runtime, not this isolated Tauri workspace. Require GUI smoke tests
+Do not distribute this preview. Bundling is disabled. The separate Windows
+preview workflow gates native tests on dependency audit success. Require GUI smoke tests
 (including close during startup, stop, repeated session, keyboard navigation
 and IPC permission rejection), dependency audit, and a locked build before
 native integration. Provider configuration, scope picker, native consent,
@@ -44,3 +43,24 @@ existing Rust advisory, license and source policy using the pinned cargo-deny
 tool. Native compilation is a separate job gated on the audit succeeding and
 on Cargo.lock being committed. An initial resolution-only run is not evidence
 of a successful native build. No audit exceptions are introduced here.
+
+## License triage: initial locked graph
+
+GitHub dependency-review run 49639369528 reported no high-or-critical advisory,
+but rejected the license declarations of three packages in the all-platform
+lockfile. No allowlist or advisory exception has been added.
+
+| Package | Upstream evidence | Open question |
+| --- | --- | --- |
+| dbus 0.9.12 | [Manifest](https://docs.rs/crate/dbus/0.9.12/source/Cargo.toml.orig) and [README](https://docs.rs/crate/dbus/0.9.12/source/README.md): MIT/Apache-2.0 dual license, legacy slash expression | Confirm Windows build reachability and notices. |
+| libdbus-sys 0.2.7 | [Upstream crate documentation](https://docs.rs/crate/libdbus-sys/0.2.7): bindings MIT/Apache-2.0; bundled native libdbus has separate licensing | Confirm reachability, features and whether native library is linked or distributed. |
+| target-lexicon 0.13.5 | GitHub reported Apache-2.0 WITH LLVM-exception | Verify original license text, Windows reachability and applicable obligations. |
+
+The previous cargo-deny job exited on an invalid placement of --config; it
+never performed its intended audit. The corrected command passes the config
+before the check subcommand. The preview job now exports the locked Windows
+normal/build/dev graph, including license expressions, separately from the
+all-platform lockfile. The audit verifies the committed lockfile was not
+changed by artifact download. Both review findings and the actual Windows
+build graph must be reconciled before release. No dependency is assumed to be
+unreachable simply because it is commonly used on Linux.

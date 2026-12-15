@@ -57,6 +57,19 @@ jobs:
               Write-Host "DESKTOP_LOCK_PART $i $($encoded.Substring($i, $length))"
             }
           }
+      - name: Inventory exact Windows dependencies
+        shell: pwsh
+        run: |
+          $manifest = 'clients/windows-desktop/src-tauri/Cargo.toml'
+          cargo +1.98.1 tree --locked --manifest-path $manifest --target x86_64-pc-windows-msvc --edges normal,build,dev --prefix none --format '{p} | {l}' | Set-Content -Encoding utf8 windows-desktop-dependencies.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content windows-desktop-dependencies.txt | Sort-Object -Unique
+      - name: Export Windows dependency inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: desktop-preview-windows-dependencies
+          path: windows-desktop-dependencies.txt
+          if-no-files-found: error
       - name: Export lockfile for dependency review
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -79,6 +92,9 @@ jobs:
         with:
           name: desktop-preview-lockfile
           path: clients/windows-desktop/src-tauri
+      - name: Verify exported lockfile matches the checked-out commit
+        if: needs.preview.outputs.committed == 'true'
+        run: git diff --exit-code -- clients/windows-desktop/src-tauri/Cargo.lock
       - name: Install pinned security tooling
         run: |
           rustup toolchain install 1.98.1 --profile minimal --no-self-update
@@ -86,7 +102,7 @@ jobs:
       - name: Audit exact Windows dependency graph
         run: |
           export PATH="$(rustup which --toolchain 1.98.1 cargo | xargs dirname):$PATH"
-          .tools/bin/cargo-deny --manifest-path clients/windows-desktop/src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc check --config clients/deny.toml
+          .tools/bin/cargo-deny --manifest-path clients/windows-desktop/src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc --config clients/deny.toml check
 
   compile:
     needs: [preview, audit]
