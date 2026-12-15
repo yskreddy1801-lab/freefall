@@ -12,6 +12,7 @@ from ..brain.loop import Brain
 from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
 from ..elements import _clean_text
+from ..platforms import resolve_platform
 from ..safety.gate import MODIFIER_KEYS, SafetyGate
 
 
@@ -202,9 +203,17 @@ class WireSink(Executor):
             return ExecResult(cmd, error="stale_target")
         if cmd.verb == "inspect":
             await s.emit("ink.draw", shape="rect", params=cmd.args, color="#4285ff", ttl_ms=1200)
+        # The Windows executor uses canonical Quartz key names (delete is
+        # Backspace, forwarddelete is Delete). Match the gate's parsed keys.
+        line = cmd.raw
+        if resolve_platform(getattr(s, "platform", None)) == "windows":
+            if cmd.verb == "press" and {"delete", "forwarddelete"}.intersection(cmd.args["keys"]):
+                line = "press " + "+".join(cmd.args["keys"])
+            elif cmd.verb in {"hold", "release"} and cmd.args.get("key") in {"delete", "forwarddelete"}:
+                line = f"{cmd.verb} {cmd.args['key']}"
         item = dict(
             cmd_id=s.cmd_id,
-            line=cmd.raw,
+            line=line,
             seq=frame.seq,
             frame_seq=frame.seq,
             mode=s.mode,
@@ -431,7 +440,10 @@ class SessionBrain(Brain):
         if not frame or not lines:
             raise ValueError("need a frame and at least one command")
         table = self.elements.for_frame(frame.width, frame.height) if self.elements else None
-        commands = [parse_line(line, width=frame.width, height=frame.height, elements=table) for line in lines]
+        commands = [
+            parse_line(line, width=frame.width, height=frame.height, elements=table, platform=self.cfg.platform)
+            for line in lines
+        ]
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")
         self.task = "Direct commands"

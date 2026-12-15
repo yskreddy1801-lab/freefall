@@ -159,17 +159,20 @@ def test_plan_lines_parse_and_pass_through_the_gate():
     assert instant.plan(instant.match("scroll up"), 640, 400, (5, 6)) == ["scroll 5 6 0 -360"]
 
 
-def test_open_is_a_gated_command():
+@pytest.mark.parametrize("platform", ["macos", "windows", "linux"])
+def test_open_is_a_gated_command(platform):
     cmd = parse_line('open "Safari"')
     assert isinstance(cmd, Command) and cmd.verb == "open" and cmd.args["text"] == "Safari"
     assert isinstance(parse_line('open ""'), Rejected)
-    assert SafetyGate().needs_risk_check(cmd)
+    gate = SafetyGate(platform=platform)
+    assert gate.needs_risk_check(cmd)
     # Scrolls and the tab and zoom combos are navigation: no risk call.
     for text in ["scroll down", "next tab", "previous tab", "zoom in", "zoom out"]:
-        line = instant.plan(instant.match(text), 640, 400)[0]
-        assert not SafetyGate().needs_risk_check(parse_line(line, width=640, height=400)), line
+        line = instant.plan(instant.match(text, platform=platform), 640, 400)[0]
+        assert not gate.needs_risk_check(parse_line(line, width=640, height=400)), line
     # Dangerous text typed instantly is still denied by the gate's rules.
-    deny = asyncio.run(SafetyGate().check(parse_line(instant.plan(instant.match('type "sudo rm -rf /"'), 10, 10)[0])))
+    text = instant.match('type "sudo rm -rf /"', platform=platform)
+    deny = asyncio.run(gate.check(parse_line(instant.plan(text, 10, 10)[0])))
     assert deny.action == "deny"
 
 

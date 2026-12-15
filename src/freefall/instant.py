@@ -207,9 +207,12 @@ def match(
         words = chord.replace("+", " ").split()
         if not words or len(words) > 5:
             return None
-        keys = parse_combo("+".join(words))
+        keys = parse_combo("+".join(words), platform=platform)
         if keys is None:
             return None
+        # Keep Backspace unambiguous when the generated line is parsed again.
+        if resolve_platform(platform) == "windows":
+            keys = ["backspace" if key == "delete" else key for key in keys]
         return Intent("press", keys=tuple(keys))
 
     m = _CLICK.match(low)

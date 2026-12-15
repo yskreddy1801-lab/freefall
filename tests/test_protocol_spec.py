@@ -254,10 +254,8 @@ def test_every_frame_of_a_fake_dry_run_session_validates(brain_os, monkeypatch):
     from types import SimpleNamespace
 
     from freefall import platforms
-    from freefall.act import keys
 
-    for module in (keys, platforms):
-        monkeypatch.setattr(module, "sys", SimpleNamespace(platform=brain_os))
+    monkeypatch.setattr(platforms, "sys", SimpleNamespace(platform=brain_os))
     used = []
 
     async def run():

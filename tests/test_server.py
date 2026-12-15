@@ -154,7 +154,8 @@ def test_confirmations_off_never_asks():
             assert s.confirmations is False and s.capture_mode == "screen"
             work = asyncio.create_task(s.call("act", lines=[DELETE]))
             command = (await until(ws, "computer.commands"))["cmds"][0]
-            assert command["line"] == DELETE
+            expected = "press shift+forwarddelete" if sys.platform == "win32" else DELETE
+            assert command["line"] == expected
             await ack(ws, command)
             assert (await work) == [f"{DELETE} (ok)"]
 

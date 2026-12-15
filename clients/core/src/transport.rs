@@ -63,6 +63,8 @@ impl WsTransport {
         let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("cannot reach the brain: {e}"))?;
         stream.set_nodelay(true).ok();
         stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+        // Bound individual writes too, so a stalled brain cannot block a send indefinitely.
+        stream.set_write_timeout(Some(timeout)).map_err(|e| e.to_string())?;
         let (ws, _resp) = tungstenite::client::client(url, stream).map_err(|e| format!("handshake failed: {e}"))?;
         Ok(WsTransport { ws })
     }
@@ -130,6 +132,22 @@ impl Transport for MemTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn socket_writes_have_a_timeout() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            let _ws = tungstenite::accept(stream).unwrap();
+        });
+        let timeout = Duration::from_secs(5);
+        let client = WsTransport::connect(&format!("ws://{addr}{SESSION_PATH}"), timeout).unwrap();
+        assert_eq!(client.ws.get_ref().write_timeout().unwrap(), Some(timeout));
+        server.join().unwrap();
+    }
 
     #[test]
     fn only_loopback_brains() {

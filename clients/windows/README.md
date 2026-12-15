@@ -119,3 +119,15 @@ not sign, upload or publish. The `windows-msi` CI job runs it when the
 ```
 pwsh clients/windows/packaging/build-msi.ps1 -PythonUrl <install_only archive URL> -PythonSha256 <hex>
 ```
+
+## Windows desktop migration: sidecar ownership
+
+`src/brain_process.rs` provides a Rust-owned Python child with an explicit
+absolute interpreter path, fixed loopback bind, stdin lifetime signal and
+bounded shutdown escalation. The desktop controller still needs to integrate
+it, establish session readiness, select credentials and present errors. This
+module is not wired into the existing CLI, does not enable Drive mode, and
+must not be treated as proof that a listening port belongs to our child.
+
+For the independent migration's status and validation entry point, see
+[Windows migration status](../../docs/windows-migration-status.md).

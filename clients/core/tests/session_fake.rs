@@ -563,3 +563,58 @@ fn client_state_never_names_another_app() {
     c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(APP)).unwrap();
     assert_eq!(brain.expect("client.state")["frontmost_app"], json!("FixtureApp"));
 }
+
+#[test]
+fn audio_requires_opt_in_and_stop_revokes_it() {
+    let (mut c, mut brain, _) = session(Mode::DryRun, false);
+    assert!(c.send_audio(1, &[1, 2]).is_err());
+    assert!(c.start_live(None, true).is_err());
+    assert!(brain.idle());
+
+    let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = heard.clone();
+    c.enable_audio(Some(Box::new(move |pcm| sink.borrow_mut().extend_from_slice(pcm))))
+        .unwrap();
+    assert!(c.send_audio(1, &[1]).is_err());
+    c.send_audio(2, &[1, 2]).unwrap();
+    assert_eq!(brain.expect("media"), json!({"kind": 2, "seq": 2}));
+    c.end_audio(None).unwrap();
+    assert_eq!(brain.expect("input.audio.end"), json!({}));
+    c.start_live(Some("fake-live"), true).unwrap();
+    assert_eq!(
+        brain.expect("live.start"),
+        json!({"provider": "fake-live", "speak": true})
+    );
+    brain
+        .0
+        .send_binary(media::encode(media::MediaKind::VoiceOut, 0.5, 1, &[3, 4]))
+        .unwrap();
+    c.pump(T).unwrap();
+    assert_eq!(*heard.borrow(), vec![3, 4]);
+    c.stop_live().unwrap();
+    brain.expect("live.stop");
+    c.stop().unwrap();
+    assert_eq!(brain.expect("computer.input.nack")["scope"], json!("escape"));
+    assert!(c.send_text("after stop").is_err());
+    assert!(c.send_audio(3, &[1, 2]).is_err());
+    assert!(c.enable_audio(None).is_err());
+    brain
+        .0
+        .send_binary(media::encode(media::MediaKind::VoiceOut, 0.6, 2, &[5, 6]))
+        .unwrap();
+    c.pump(T).unwrap();
+    assert_eq!(*heard.borrow(), vec![3, 4]);
+    c.stop().unwrap();
+    assert!(brain.idle(), "stop is idempotent");
+}
+
+#[test]
+fn desktop_stop_releases_held_input_before_notifying_the_brain() {
+    let (mut c, mut brain, h) = drive_session();
+    command(&mut brain, &mut c, json!([cmd("c1", "hold control")]));
+    assert!(!h.held.borrow().is_empty());
+    c.stop().unwrap();
+    assert_eq!(brain.expect("computer.input.nack")["released"], json!(["control"]));
+    assert!(h.held.borrow().is_empty());
+    assert!(!c.capture_once().unwrap());
+}

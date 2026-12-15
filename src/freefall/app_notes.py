@@ -18,7 +18,9 @@ from pathlib import Path
 
 try:
     import fcntl
-except ImportError:  # Windows: no flock; the atomic replace still keeps the file whole
+except ImportError:  # Windows: native CRT byte-range lock.
+    import msvcrt
+
     fcntl = None
 
 FILE_NAME = "app-notes.json"
@@ -115,6 +117,10 @@ class AppNotes:
         return out
 
     def all(self) -> dict[str, list[str]]:
+        if fcntl is None:
+            # Windows readers must not keep the destination open during replace.
+            with self._locked():
+                return self._read()
         return self._read()
 
     def for_app(self, name: str | None) -> tuple[str, list[str]] | None:
@@ -123,8 +129,8 @@ class AppNotes:
         if not name or not app_key(name):
             return None
         try:
-            notes = self._read()
-        except AppNotesError:
+            notes = self.all()
+        except (AppNotesError, OSError):
             return None
         key = app_key(name)
         for app, lines in notes.items():
@@ -135,22 +141,27 @@ class AppNotes:
     # ----------------------------------------------------------------- write
     @contextmanager
     def _locked(self):
-        """One writer at a time (the app and a terminal can both change notes):
-        an exclusive flock on a lock file next to the notes for the whole
-        read-modify-write. Where flock is missing (Windows) writes still go
-        through a unique temp file and an atomic replace, so the file stays
-        whole; only a simultaneous change could be lost there."""
-        # Private like the rest of the data folder (tasks, control endpoint).
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if fcntl is None:
-            yield
-            return
-        fd = os.open(self.path.with_name(self.path.name + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        """Serialize the full read-modify-write across threads and processes.
+        POSIX uses flock; Windows uses a CRT byte-range lock on the persistent
+        sibling lock file. Never continue unlocked if acquisition fails."""
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd = os.open(self.path.with_name(self.path.name + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError as exc:
+            raise AppNotesError(f"cannot open notes lock: {exc}") from exc
+        try:
+            if fcntl is None:
+                # LK_LOCK retries once per second for up to ten attempts.
+                # A byte beyond EOF can be locked; no file data is needed.
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            else:
+                fcntl.flock(fd, fcntl.LOCK_EX)
             yield
+        except OSError as exc:
+            raise AppNotesError(f"cannot access notes: {exc}") from exc
         finally:
-            os.close(fd)  # closing releases the lock
+            os.close(fd)  # closing releases either OS lock
 
     def _write(self, notes: dict[str, list[str]]) -> None:
         """Replace the file atomically. Call with the lock held."""
