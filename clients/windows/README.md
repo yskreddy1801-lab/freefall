@@ -141,3 +141,11 @@ The controller closes on capture loss, transport failure or Stop; it does not
 enable Background or Drive, open devices, or provide native UI. Run it on a
 dedicated OS backend owner thread, never on the GUI event thread. Session
 peer authentication and desktop wiring are still release blockers.
+
+`src/desktop_worker.rs` provides bounded GUI request and update queues and a
+separate priority stop signal. The factory constructs the session and all OS
+backends on the worker thread; a stalled or disconnected UI closes the
+session rather than silently losing events. The GUI must poll updates and
+collect the worker's terminal result. A stop request is cooperative, not an
+OS-level interrupt of an in-progress capture or network call. No GUI is
+connected yet.

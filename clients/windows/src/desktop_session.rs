@@ -110,16 +110,12 @@ impl<T: Transport> DesktopSession<T> {
         }
         let result = self.advance();
         match result {
-            Ok((event, results, stopped)) => {
-                if stopped {
+            Ok(mut update) => {
+                if update.state == DesktopState::Stopped {
                     self.stop()?;
+                    update.frame_available = false;
                 }
-                Ok(DesktopUpdate {
-                    state: self.state,
-                    frame_available: self.frame_available,
-                    event,
-                    results,
-                })
+                Ok(update)
             }
             Err(error) => {
                 self.fault();
@@ -128,7 +124,7 @@ impl<T: Transport> DesktopSession<T> {
         }
     }
 
-    fn advance(&mut self) -> Result<(Option<BrainEvent>, Vec<CommandResult>, bool), String> {
+    fn advance(&mut self) -> Result<DesktopUpdate, String> {
         let client = self.client.as_mut().ok_or("no session")?;
         client.poll_user()?;
         let mut event = None;
@@ -149,7 +145,16 @@ impl<T: Transport> DesktopSession<T> {
         client.said.clear();
         client.labels.clear();
         client.log.clear();
-        Ok((event, results, client.stopped()))
+        Ok(DesktopUpdate {
+            state: if client.stopped() {
+                DesktopState::Stopped
+            } else {
+                self.state
+            },
+            frame_available: self.frame_available,
+            event,
+            results,
+        })
     }
 
     /// Locally close first, release input, then notify the brain best-effort.
@@ -183,9 +188,7 @@ mod tests {
 
     const T: Duration = Duration::from_millis(200);
 
-    fn open(
-        monitor: UserMonitor,
-    ) -> (DesktopSession<MemTransport>, MemTransport, fakes::FakeHandles) {
+    fn open(monitor: UserMonitor) -> (DesktopSession<MemTransport>, MemTransport, fakes::FakeHandles) {
         let (transport, mut brain) = mem_pair();
         let (backends, handles) = fakes::backends(None);
         let created = SessionCreated {
