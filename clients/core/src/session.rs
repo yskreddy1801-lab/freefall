@@ -48,6 +48,9 @@ impl ClientConfig {
 
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
+/// A playback sink consumes a borrowed PCM16 chunk; the UI owns buffering.
+pub type VoiceSink = Box<dyn FnMut(&[u8])>;
+const MAX_PCM_CHUNK_BYTES: usize = 48_000;
 
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
@@ -68,6 +71,8 @@ pub struct Client<T: Transport> {
     arbiter: InputArbiter,
     in_flight: Vec<String>,
     stopped: bool,
+    audio_enabled: bool,
+    voice_sink: Option<VoiceSink>,
     /// The OS user-input monitor (low-level hooks on Windows), polled between
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
@@ -98,6 +103,8 @@ impl<T: Transport> Client<T> {
             arbiter: InputArbiter::new(),
             in_flight: Vec::new(),
             stopped: false,
+            audio_enabled: false,
+            voice_sink: None,
             monitor: None,
             log: Vec::new(),
             said: Vec::new(),
@@ -164,7 +171,92 @@ impl<T: Transport> Client<T> {
     }
 
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
+        self.require_active()?;
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
+    }
+
+    fn require_active(&self) -> Result<(), String> {
+        if self.stopped || self.guard.tripped().is_some() {
+            return Err("session stopped".into());
+        }
+        if self.session.is_none() {
+            return Err("session not started".into());
+        }
+        Ok(())
+    }
+
+    /// The desktop calls this only after explicit user audio consent.
+    /// No microphone or playback device is opened by the shared core.
+    /// Revocation stops this session; use a fresh session to record again.
+    pub fn enable_audio(&mut self, sink: Option<VoiceSink>) -> Result<(), String> {
+        self.require_active()?;
+        self.audio_enabled = true;
+        self.voice_sink = sink;
+        Ok(())
+    }
+
+    fn require_audio(&self) -> Result<(), String> {
+        self.require_active()?;
+        if !self.audio_enabled {
+            return Err("audio needs user consent".into());
+        }
+        Ok(())
+    }
+
+    /// Send a nonempty, at most one-second PCM16 LE mono 24 kHz chunk.
+    /// The capture adapter owns resampling and the sequence counter.
+    pub fn send_audio(&mut self, seq: u32, pcm: &[u8]) -> Result<(), String> {
+        self.require_audio()?;
+        if pcm.is_empty() || pcm.len() % 2 != 0 || pcm.len() > MAX_PCM_CHUNK_BYTES {
+            return Err("invalid PCM16 audio chunk".into());
+        }
+        self.t.send_binary(media::encode(MediaKind::AudioIn, self.now(), seq, pcm))
+    }
+
+    pub fn end_audio(&mut self, pointer: Option<Point>) -> Result<(), String> {
+        self.require_audio()?;
+        let data = match pointer {
+            Some(p) if p.x.is_finite() && p.y.is_finite() => json!({ "pointer": p }),
+            Some(_) => return Err("invalid pointer".into()),
+            None => json!({}),
+        };
+        self.send(ev::INPUT_AUDIO_END, &data)
+    }
+
+    pub fn start_live(&mut self, provider: Option<&str>, speak: bool) -> Result<(), String> {
+        self.require_audio()?;
+        let data = match provider {
+            Some(p) => json!({ "provider": p, "speak": speak }),
+            None => json!({ "speak": speak }),
+        };
+        self.send(ev::LIVE_START, &data)
+    }
+
+    pub fn stop_live(&mut self) -> Result<(), String> {
+        self.require_active()?;
+        self.send(ev::LIVE_STOP, &json!({}))
+    }
+
+    /// Permanent local stop (also used by a desktop Stop button). Release
+    /// inputs and disable media before attempting network notification.
+    /// The caller must stop OS audio and discard its playback queue as well.
+    pub fn stop(&mut self) -> Result<(), String> {
+        if self.stopped {
+            return Ok(());
+        }
+        self.stopped = true;
+        self.audio_enabled = false;
+        self.voice_sink = None;
+        let released = self.release_input();
+        if self.session.is_some() {
+            let nack = InputNack {
+                scope: NackScope::Escape,
+                cmd_ids: self.in_flight.clone(),
+                released,
+            };
+            self.send(ev::INPUT_NACK, &nack)?;
+        }
+        Ok(())
     }
 
     /// Capture and send one frame if the scope allows it, then the target's
@@ -264,7 +356,19 @@ impl<T: Transport> Client<T> {
     /// Receive and handle at most one message.
     pub fn pump(&mut self, timeout: Duration) -> Result<Option<BrainEvent>, String> {
         let text = match self.t.recv(timeout)? {
-            None | Some(Incoming::Binary(_)) => return Ok(None), // agent voice: not in this skeleton
+            None => return Ok(None),
+            Some(Incoming::Binary(bytes)) => {
+                if self.audio_enabled && !self.stopped && self.guard.tripped().is_none() {
+                    let (kind, _, _, pcm) = media::decode(&bytes)?;
+                    if kind != MediaKind::VoiceOut || pcm.is_empty() || pcm.len() % 2 != 0 {
+                        return Err("invalid incoming voice frame".into());
+                    }
+                    if let Some(sink) = self.voice_sink.as_mut() {
+                        sink(pcm);
+                    }
+                }
+                return Ok(None);
+            }
             Some(Incoming::Closed) => return Err("brain closed the session".into()),
             Some(Incoming::Text(t)) => t,
         };
@@ -316,7 +420,8 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
-                let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
+                let binding = if self.require_active().is_ok() { self.binding() } else { None };
+                let (elements, frame) = match (binding, self.frames.back().map(|(_, m)| *m)) {
                     (Some(target), Some(m)) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
                         (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
@@ -550,8 +655,8 @@ impl<T: Transport> Client<T> {
             Decision::Ignore => return Ok(d),
             Decision::Interrupt => NackScope::UserInput,
             Decision::KillAll => {
-                self.stopped = true;
-                NackScope::Escape
+                self.stop()?;
+                return Ok(d);
             }
         };
         let released = self.release_input();
