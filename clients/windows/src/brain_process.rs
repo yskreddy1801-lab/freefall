@@ -21,15 +21,25 @@ fn launch_command(python: &Path, port: u16, provider: &str) -> io::Result<Comman
         ));
     }
     let mut cmd = Command::new(python);
-    cmd.args(["-I", "-B", "-u", "-m", "freefall.cli", "serve", "--host", "127.0.0.1", "--port"])
-        .arg(port.to_string())
-        .arg("--provider")
-        .arg(provider)
-        .env("FREEFALL_EXIT_WITH_APP", "1")
-        .current_dir(python.parent().expect("absolute executable has a parent"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    cmd.args([
+        "-I",
+        "-B",
+        "-u",
+        "-m",
+        "freefall.cli",
+        "serve",
+        "--host",
+        "127.0.0.1",
+        "--port",
+    ])
+    .arg(port.to_string())
+    .arg("--provider")
+    .arg(provider)
+    .env("FREEFALL_EXIT_WITH_APP", "1")
+    .current_dir(python.parent().expect("absolute executable has a parent"))
+    .stdin(Stdio::piped())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
     Ok(cmd)
 }
 
@@ -85,10 +95,7 @@ mod tests {
     fn command_is_local_and_has_lifetime_pipe_flag() {
         let executable = std::env::current_exe().unwrap();
         let cmd = launch_command(&executable, 8765, "fake:demo").unwrap();
-        let args: Vec<_> = cmd
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
+        let args: Vec<_> = cmd.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
         assert_eq!(
             args,
             [
@@ -107,9 +114,10 @@ mod tests {
             ]
         );
         assert_eq!(cmd.get_program(), executable.as_os_str());
-        assert!(cmd.get_envs().any(|(key, value)| {
-            key == "FREEFALL_EXIT_WITH_APP" && value.is_some_and(|v| v == "1")
-        }));
+        assert!(
+            cmd.get_envs()
+                .any(|(key, value)| { key == "FREEFALL_EXIT_WITH_APP" && value.is_some_and(|v| v == "1") })
+        );
     }
 
     #[test]

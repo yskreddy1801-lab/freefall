@@ -210,7 +210,8 @@ impl<T: Transport> Client<T> {
         if pcm.is_empty() || pcm.len() % 2 != 0 || pcm.len() > MAX_PCM_CHUNK_BYTES {
             return Err("invalid PCM16 audio chunk".into());
         }
-        self.t.send_binary(media::encode(MediaKind::AudioIn, self.now(), seq, pcm))
+        self.t
+            .send_binary(media::encode(MediaKind::AudioIn, self.now(), seq, pcm))
     }
 
     pub fn end_audio(&mut self, pointer: Option<Point>) -> Result<(), String> {
@@ -420,7 +421,11 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
-                let binding = if self.require_active().is_ok() { self.binding() } else { None };
+                let binding = if self.require_active().is_ok() {
+                    self.binding()
+                } else {
+                    None
+                };
                 let (elements, frame) = match (binding, self.frames.back().map(|(_, m)| *m)) {
                     (Some(target), Some(m)) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;

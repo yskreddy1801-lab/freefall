@@ -581,7 +581,10 @@ fn audio_requires_opt_in_and_stop_revokes_it() {
     c.end_audio(None).unwrap();
     assert_eq!(brain.expect("input.audio.end"), json!({}));
     c.start_live(Some("fake-live"), true).unwrap();
-    assert_eq!(brain.expect("live.start"), json!({"provider": "fake-live", "speak": true}));
+    assert_eq!(
+        brain.expect("live.start"),
+        json!({"provider": "fake-live", "speak": true})
+    );
     brain
         .0
         .send_binary(media::encode(media::MediaKind::VoiceOut, 0.5, 1, &[3, 4]))
