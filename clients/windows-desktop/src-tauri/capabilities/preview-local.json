@@ -1,0 +1,14 @@
+{
+  "identifier": "preview-local",
+  "description": "Only the four simulated session commands, from the bundled main webview.",
+  "local": true,
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-start-preview",
+    "allow-submit-preview",
+    "allow-poll-preview",
+    "allow-stop-preview"
+  ]
+}

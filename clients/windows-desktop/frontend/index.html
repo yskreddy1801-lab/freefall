@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Freefall — Windows preview</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.mjs"></script>
+</head>
+<body>
+  <main>
+    <header><div class="brand">Freefall</div><span class="tag">Windows development preview</span></header>
+    <section class="intro">
+      <p class="eyebrow">SIMULATED SESSION</p>
+      <h1>Your desktop assistant</h1>
+      <p>Explore the session controls. This preview uses simulated data only: no screen, microphone, model API or real input is accessed.</p>
+    </section>
+    <section class="panel" aria-labelledby="session-heading">
+      <div class="heading"><h2 id="session-heading">Session</h2><span id="phase" class="status" role="status">Idle</span></div>
+      <p id="message" aria-live="polite">Start a simulated session.</p>
+      <label class="consent"><input id="ack" type="checkbox"> I understand this is a simulation, not the complete Freefall application.</label>
+      <div class="actions"><button id="start" disabled>Start preview</button><button id="stop" class="secondary" disabled>Stop session</button></div>
+    </section>
+    <section class="panel" aria-labelledby="request-heading">
+      <h2 id="request-heading">Ask Freefall</h2>
+      <form id="request-form">
+        <label for="request" class="sr-only">Request</label>
+        <textarea id="request" rows="3" maxlength="4000" placeholder="Try: show me how to organize my files" disabled></textarea>
+        <button id="send" type="submit" disabled>Send request</button>
+      </form>
+      <div id="error" role="alert"></div>
+      <h3>Responses</h3>
+      <div id="responses" role="log" aria-live="polite"><p class="muted">Responses appear here.</p></div>
+    </section>
+    <footer>Dry-run only · No real capture · No system control · No external provider</footer>
+  </main>
+</body>
+</html>
