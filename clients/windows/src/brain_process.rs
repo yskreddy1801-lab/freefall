@@ -35,6 +35,7 @@ fn launch_command(python: &Path, port: u16, provider: &str) -> io::Result<Comman
     .arg(port.to_string())
     .arg("--provider")
     .arg(provider)
+    .env_remove("FREEFALL_DESKTOP_SESSION_TOKEN")
     .env("FREEFALL_EXIT_WITH_APP", "1")
     .current_dir(python.parent().expect("absolute executable has a parent"))
     .stdin(Stdio::piped())
@@ -51,6 +52,19 @@ impl BrainProcess {
         Ok(Self {
             child: launch_command(python, port, provider)?.spawn()?,
         })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn spawn_authenticated(python: &Path, port: u16, provider: &str, token: &str) -> io::Result<Self> {
+        let child = launch_command(python, port, provider)?
+            .env("FREEFALL_DESKTOP_SESSION_TOKEN", token)
+            .spawn()?;
+        Ok(Self { child })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn id(&self) -> u32 {
+        self.child.id()
     }
 
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {

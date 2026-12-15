@@ -27,6 +27,8 @@ pub mod desktop_worker;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+#[cfg(windows)]
+pub mod owned_brain;
 pub mod uia;
 pub mod winlist;
 

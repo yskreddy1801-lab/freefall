@@ -149,3 +149,16 @@ session rather than silently losing events. The GUI must poll updates and
 collect the worker's terminal result. A stop request is cooperative, not an
 OS-level interrupt of an in-progress capture or network call. No GUI is
 connected yet.
+
+### Owned brain peer verification (development)
+
+`owned_brain.rs` uses Windows BCrypt randomness and the IP Helper TCP owner
+table to check the exact connected IPv4 tuple against the still-live child
+process before sending the launch credential. The brain rejects unauthorized
+WebSocket upgrades. No token is written to the command line, URL or a file.
+Use a trusted direct Python executable (a Windows venv redirector can spawn
+another PID and is intentionally refused). Keep the owner alive until the
+session and worker are closed. A failed check never falls back to an ordinary
+connection. Same-user malware or administrators are outside this boundary;
+this is not an encrypted transport. The legacy CLI and MCP control paths are
+unchanged. GUI wiring and native validation remain outstanding.
