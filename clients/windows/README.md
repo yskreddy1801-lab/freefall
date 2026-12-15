@@ -180,3 +180,21 @@ native operations remain cooperative: this is not an interrupt of a blocked
 native call, and no hard five-second shutdown bound is claimed. During a
 long startup, the GUI must keep polling; an expired lease prevents the first
 worker tick after startup. No changes to CLI or acting-mode permissions.
+
+## Native Win32 fallback preview (experimental)
+
+The Tauri graph has unresolved license-policy findings. The independent
+native preview uses only the existing Windows API binding and workspace
+serde_json; no new registry package or version is introduced. It is a
+simulated UI development harness, not a replacement or a production release.
+
+```powershell
+cargo +1.98.1 run --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-native-preview
+```
+
+The preview requires explicit acknowledgment, uses fake backends and an
+in-memory peer, and has no screen, microphone, external provider, interpreter
+or real input access. Start, Send, Stop and Close exercise the desktop worker;
+closing waits cooperatively for the simulated session to terminate. Native
+DPI/resizing, accessibility smoke tests and real-runtime integration remain
+outstanding. The existing CLI and installer remain unchanged.

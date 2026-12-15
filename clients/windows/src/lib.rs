@@ -24,6 +24,7 @@ pub mod background;
 pub mod brain_process;
 #[cfg(windows)]
 pub mod desktop_runtime;
+pub mod desktop_preview;
 pub mod desktop_session;
 pub mod desktop_worker;
 pub mod frame;
