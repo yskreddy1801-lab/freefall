@@ -17,8 +17,13 @@ path = "src/main.rs"
 name = "freefall-fixture"
 path = "src/bin/fixture.rs"
 
+[[bin]]
+name = "freefall-native-preview"
+path = "src/bin/native_preview.rs"
+
 [dependencies]
 freefall-client-core.workspace = true
+serde_json.workspace = true
 
 # Microsoft's own projection of the Windows API, pinned exactly (Cargo.lock
 # holds every transitive crate with its checksum). Only the features used.

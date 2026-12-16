@@ -180,3 +180,55 @@ native operations remain cooperative: this is not an interrupt of a blocked
 native call, and no hard five-second shutdown bound is claimed. During a
 long startup, the GUI must keep polling; an expired lease prevents the first
 worker tick after startup. No changes to CLI or acting-mode permissions.
+
+## Native Win32 fallback preview (experimental)
+
+The Tauri graph has unresolved license-policy findings. The independent
+native preview uses only the existing Windows API binding and workspace
+serde_json; no new registry package or version is introduced. It is a
+simulated UI development harness, not a replacement or a production release.
+
+```powershell
+cargo +1.98.1 run --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-native-preview
+```
+
+The preview requires explicit acknowledgment, uses fake backends and an
+in-memory peer, and has no screen, microphone, external provider, interpreter
+or real input access. Start, Send, Stop and Close exercise the desktop worker;
+closing waits cooperatively for the simulated session to terminate. Native
+DPI/resizing, accessibility smoke tests and real-runtime integration remain
+outstanding. The existing CLI and installer remain unchanged.
+
+### Native window smoke test
+
+Run only on an interactive Windows test desktop. The script starts its own
+simulated preview process, addresses only windows belonging to that PID,
+checks the decline/accept dialog, submits a synthetic request, stops,
+restarts and closes. No global keyboard injection, real capture or provider
+is used. A bounded wait and finally block clean up the launched process.
+
+```powershell
+cargo +1.98.1 build --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-native-preview
+& clients/windows/scripts/test-native-preview.ps1 -Executable clients/target/debug/freefall-native-preview.exe
+```
+
+Capture teardown is tracked separately: run 49728089973 captured a valid
+frame before an access violation. Stream destruction now precedes device
+release, and frame surface references are dropped before closing the frame.
+The E2E test identifies individual backend teardown stages. This is a
+lifetime-hardening change, not a confirmed diagnosis of the native crash.
+
+### Independent Windows validation gates
+
+The native smoke selector now uses the exact application title and treats
+both null and empty optional title filters consistently. PowerShell's
+conversion of null to a string was a plausible cause of the discovery
+timeout, not a confirmed runner diagnosis. Timeout diagnostics enumerate
+only the test process's top-level windows and report both session IDs.
+
+The existing capture, UIA and hook E2E checks execute even if GUI smoke
+fails, provided compilation and the client suite passed. Each E2E still
+runs in its own process; failures are accumulated and fail the job, not
+ignored. FREEFALL_PYTHON is explicitly exported in that step so the real
+Python fixture is not inadvertently skipped by step-local environment
+scope.

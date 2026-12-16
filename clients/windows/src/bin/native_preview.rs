@@ -1,0 +1,325 @@
+//! Native Win32 simulated preview. No actual capture or external process.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("freefall-native-preview runs on Windows only");
+    std::process::exit(2);
+}
+
+#[cfg(windows)]
+fn main() {
+    if let Err(error) = app::run() {
+        eprintln!("native preview: {error}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(windows)]
+mod app {
+    use std::cell::RefCell;
+
+    use freefall_windows::desktop_preview::{Phase, Preview};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL,
+        ES_MULTILINE, ES_READONLY, GetDlgItem, GetMessageW, GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW,
+        IDYES, IsDialogMessageW, KillTimer, LoadCursorW, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW,
+        PostQuitMessage, RegisterClassW, SW_SHOW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION,
+        WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    };
+    use windows::core::{PCWSTR, w};
+
+    const START: i32 = 101;
+    const STOP: i32 = 102;
+    const REQUEST: i32 = 103;
+    const SEND: i32 = 104;
+    const STATUS: i32 = 105;
+    const REPLY: i32 = 106;
+
+    #[derive(Default)]
+    struct Ui {
+        preview: Preview,
+        closing: bool,
+    }
+
+    thread_local! {
+        static UI: RefCell<Ui> = RefCell::new(Ui::default());
+    }
+
+    fn set_text(hwnd: HWND, id: i32, value: &str) {
+        let text: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: own child control, valid NUL-terminated buffer for the call.
+        unsafe {
+            if let Ok(child) = GetDlgItem(Some(hwnd), id) {
+                let _ = SetWindowTextW(child, PCWSTR(text.as_ptr()));
+            }
+        }
+    }
+
+    fn enable(hwnd: HWND, id: i32, allowed: bool) {
+        // SAFETY: our own child window.
+        unsafe {
+            if let Ok(child) = GetDlgItem(Some(hwnd), id) {
+                let _ = EnableWindow(child, allowed);
+            }
+        }
+    }
+
+    fn request(hwnd: HWND) -> Result<String, String> {
+        // SAFETY: own edit control; bounded buffer remains live during the call.
+        unsafe {
+            let child = GetDlgItem(Some(hwnd), REQUEST).map_err(|_| "request field unavailable")?;
+            let len = GetWindowTextLengthW(child);
+            if !(1..=4000).contains(&len) {
+                return Err("enter a request of 1–4000 UTF-16 units".into());
+            }
+            let mut text = vec![0u16; len as usize + 1];
+            let read = GetWindowTextW(child, &mut text);
+            if read != len {
+                return Err("request changed or could not be read".into());
+            }
+            String::from_utf16(&text[..read as usize]).map_err(|_| "invalid request text".into())
+        }
+    }
+
+    fn render(hwnd: HWND) {
+        // Release the state borrow before any window API can reenter wndproc.
+        let (start, stop, send, status, reply) = UI.with_borrow(|ui| {
+            let p = &ui.preview;
+            (
+                !ui.closing && !p.is_open(),
+                !ui.closing && matches!(p.phase, Phase::Starting | Phase::Ready),
+                !ui.closing && p.phase == Phase::Ready && !p.busy,
+                p.status.clone(),
+                p.reply.clone(),
+            )
+        });
+        enable(hwnd, START, start);
+        enable(hwnd, STOP, stop);
+        enable(hwnd, SEND, send);
+        enable(hwnd, REQUEST, send);
+        set_text(hwnd, STATUS, &status);
+        set_text(hwnd, REPLY, &reply);
+    }
+
+    fn command(hwnd: HWND, id: i32) {
+        let result = match id {
+            START => {
+                // SAFETY: explicit native dialog owned by the preview.
+                let approved = unsafe {
+                    MessageBoxW(
+                        Some(hwnd),
+                        w!(
+                            "This preview uses simulated data only. No screen, microphone, provider or real input is accessed. Start?"
+                        ),
+                        w!("Freefall simulation"),
+                        MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
+                    ) == IDYES
+                };
+                if !approved {
+                    return;
+                }
+                UI.with_borrow_mut(|ui| ui.preview.start(true))
+            }
+            STOP => {
+                UI.with_borrow_mut(|ui| ui.preview.stop());
+                Ok(())
+            }
+            SEND => request(hwnd).and_then(|text| {
+                UI.with_borrow_mut(|ui| ui.preview.submit(text))?;
+                set_text(hwnd, REQUEST, "");
+                Ok(())
+            }),
+            _ => return,
+        };
+        if let Err(error) = result {
+            UI.with_borrow_mut(|ui| ui.preview.status = error);
+        }
+        render(hwnd);
+    }
+
+    extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        match msg {
+            WM_COMMAND if ((wparam.0 >> 16) & 0xffff) as u32 == BN_CLICKED => {
+                command(hwnd, (wparam.0 & 0xffff) as i32);
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                let close = UI.with_borrow_mut(|ui| {
+                    ui.preview.poll();
+                    ui.closing && !ui.preview.is_open()
+                });
+                if close {
+                    // SAFETY: destroy only our own window after worker cleanup.
+                    let _ = unsafe { DestroyWindow(hwnd) };
+                } else {
+                    render(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_CLOSE => {
+                let close = UI.with_borrow_mut(|ui| {
+                    ui.closing = true;
+                    ui.preview.stop();
+                    !ui.preview.is_open()
+                });
+                if close {
+                    // SAFETY: no active worker remains.
+                    let _ = unsafe { DestroyWindow(hwnd) };
+                } else {
+                    render(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                UI.with_borrow_mut(|ui| ui.preview.stop());
+                // SAFETY: our own timer and message loop.
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), 1);
+                    PostQuitMessage(0);
+                }
+                LRESULT(0)
+            }
+            // SAFETY: standard default window handling.
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        }
+    }
+
+    fn child(
+        parent: HWND,
+        class: PCWSTR,
+        title: PCWSTR,
+        style: u32,
+        id: i32,
+        rect: [i32; 4],
+    ) -> windows::core::Result<HWND> {
+        // SAFETY: own child control with a valid class and parent.
+        unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                class,
+                title,
+                WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style),
+                rect[0],
+                rect[1],
+                rect[2],
+                rect[3],
+                Some(parent),
+                Some(HMENU(id as isize as *mut _)),
+                None,
+                None,
+            )
+        }
+    }
+
+    pub fn run() -> windows::core::Result<()> {
+        // SAFETY: plain Win32 controls and message loop on the owning thread.
+        unsafe {
+            let instance = GetModuleHandleW(None)?;
+            let class = w!("FreefallNativePreview");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wndproc),
+                hInstance: instance.into(),
+                lpszClassName: class,
+                hCursor: LoadCursorW(None, IDC_ARROW)?,
+                hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as isize as *mut _),
+                ..Default::default()
+            };
+            RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                class,
+                w!("Freefall — native simulation"),
+                WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                120,
+                120,
+                640,
+                400,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )?;
+            child(
+                hwnd,
+                w!("STATIC"),
+                w!("SIMULATED ONLY — no screen, audio or external model"),
+                0,
+                201,
+                [16, 16, 580, 24],
+            )?;
+            child(hwnd, w!("STATIC"), w!(""), 0, STATUS, [16, 48, 580, 36])?;
+            child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Start preview"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                START,
+                [16, 88, 150, 32],
+            )?;
+            child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Stop session"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                STOP,
+                [178, 88, 150, 32],
+            )?;
+            child(hwnd, w!("STATIC"), w!("Request"), 0, 202, [16, 136, 580, 20])?;
+            child(
+                hwnd,
+                w!("EDIT"),
+                w!(""),
+                (WS_BORDER | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32,
+                REQUEST,
+                [16, 162, 420, 30],
+            )?;
+            child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Send"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                SEND,
+                [450, 162, 130, 30],
+            )?;
+            child(hwnd, w!("STATIC"), w!("Response"), 0, 203, [16, 208, 580, 20])?;
+            child(
+                hwnd,
+                w!("EDIT"),
+                w!(""),
+                (WS_BORDER | WS_TABSTOP).0 | (ES_MULTILINE | ES_READONLY) as u32,
+                REPLY,
+                [16, 234, 564, 88],
+            )?;
+            render(hwnd);
+            if SetTimer(Some(hwnd), 1, 150, None) == 0 {
+                let error = windows::core::Error::from_thread();
+                let _ = DestroyWindow(hwnd);
+                return Err(error);
+            }
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let mut msg = MSG::default();
+            loop {
+                let result = GetMessageW(&mut msg, None, 0, 0).0;
+                if result == -1 {
+                    let error = windows::core::Error::from_thread();
+                    UI.with_borrow_mut(|ui| ui.preview.stop());
+                    return Err(error);
+                }
+                if result == 0 {
+                    break;
+                }
+                if !IsDialogMessageW(hwnd, &msg).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        }
+        Ok(())
+    }
+}
