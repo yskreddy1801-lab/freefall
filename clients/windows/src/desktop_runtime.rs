@@ -112,6 +112,25 @@ pub fn start(launch: DesktopLaunch, decision: CaptureDecision) -> Result<Desktop
 /// Real input, accessibility actions and external model access are excluded
 /// by construction: only the capture backend is replaced.
 pub(crate) fn start_offline_capture(python: PathBuf, decision: CaptureDecision) -> Result<DesktopWorker, String> {
+    start_offline_scope(python, CaptureScope::FullScreen { display: 1 }, decision)
+}
+
+pub(crate) fn start_offline_private(
+    python: PathBuf,
+    app: crate::private_apps::PrivateApp,
+    decision: CaptureDecision,
+) -> Result<DesktopWorker, String> {
+    if decision != CaptureDecision::Approved {
+        return Err("private sharing was not approved".into());
+    }
+    start_offline_scope(python, app.scope()?, decision)
+}
+
+fn start_offline_scope(
+    python: PathBuf,
+    scope: CaptureScope,
+    decision: CaptureDecision,
+) -> Result<DesktopWorker, String> {
     if decision != CaptureDecision::Approved {
         return Err("screen sharing was not approved".into());
     }
@@ -137,7 +156,13 @@ pub(crate) fn start_offline_capture(python: PathBuf, decision: CaptureDecision) 
         let apartment = Apartment::enter()?;
         trace_capture("process MTA retained; initializing capture");
         let (mut backends, _) = fakes::backends(None);
-        backends.capture = Box::new(win::capture::WinCapture::new(None)?);
+        if let Some(binding) = scope.binding() {
+            if win::probe::start_time(binding.pid) != Some(binding.start_time) {
+                return Err("selected application exited; restart with fresh consent".into());
+            }
+            backends.probe = Box::new(win::probe::WinProbe);
+        }
+        backends.capture = Box::new(win::capture::WinCapture::new(scope.binding())?);
         trace_capture("installing stop hooks");
         let monitor = win::monitor::Monitor::start()?;
         trace_capture("opening desktop session");
@@ -148,11 +173,99 @@ pub(crate) fn start_offline_capture(python: PathBuf, decision: CaptureDecision) 
             transport,
             backends,
             Mode::DryRun,
-            CaptureScope::FullScreen { display: 1 },
+            scope,
             decision,
             Box::new(move || monitor.drain()),
         )?;
         trace_capture("session opened");
+        Ok((session, apartment))
+    })
+}
+
+/// Developer-stage cloud path. Only synthetic frames are possible here.
+/// The caller must present the exact prepared disclosure and obtain approval.
+/// Only the explicitly labeled synthetic GUI mode uses this path.
+pub fn start_cloud_synthetic(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    decision: CaptureDecision,
+) -> Result<DesktopWorker, String> {
+    start_cloud(python, provider, decision, None, false, false)
+}
+
+/// Explicitly approved real-primary-display mode; still DryRun with fake
+/// input and accessibility. The native caller must disclose the full screen.
+pub fn start_cloud_capture(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    decision: CaptureDecision,
+) -> Result<DesktopWorker, String> {
+    start_cloud(python, provider, decision, None, true, false)
+}
+
+pub fn start_cloud_private(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    app: crate::private_apps::PrivateApp,
+    decision: CaptureDecision,
+) -> Result<DesktopWorker, String> {
+    if decision != CaptureDecision::Approved {
+        return Err("private sharing was not approved".into());
+    }
+    start_cloud(python, provider, decision, Some(app.scope()?), true, false)
+}
+
+fn start_cloud(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    decision: CaptureDecision,
+    private_scope: Option<CaptureScope>,
+    capture: bool,
+    launch_only: bool,
+) -> Result<DesktopWorker, String> {
+    if decision != CaptureDecision::Approved {
+        return Err("cloud sharing was not approved".into());
+    }
+    if !python.is_absolute() || !python.is_file() {
+        return Err("select a trusted absolute Python executable".into());
+    }
+    DesktopWorker::spawn_scoped(move |stop| {
+        let cancelled = || stop.load(Ordering::Acquire);
+        if cancelled() {
+            return Err("desktop startup cancelled".into());
+        }
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        drop(listener);
+        let scope = private_scope.unwrap_or(CaptureScope::FullScreen { display: 1 });
+        let private_app = match &scope {
+            CaptureScope::Private { name, .. } => Some(name.as_str()),
+            _ => None,
+        };
+        let owner = OwnedBrain::spawn_cloud(&python, port, &provider, launch_only, private_app)?;
+        let transport = owner.into_transport(STARTUP_BUDGET, cancelled)?;
+        if cancelled() {
+            return Err("desktop startup cancelled".into());
+        }
+        let apartment = if capture { Some(Apartment::enter()?) } else { None };
+        let (mut backends, _) = fakes::backends(None);
+        let monitor: freefall_client_core::session::UserMonitor = if capture {
+            if let Some(binding) = scope.binding() {
+                if win::probe::start_time(binding.pid) != Some(binding.start_time) {
+                    return Err("selected application exited; restart with fresh consent".into());
+                }
+                backends.probe = Box::new(win::probe::WinProbe);
+            }
+            backends.capture = Box::new(win::capture::WinCapture::primary_only(scope.binding())?);
+            let monitor = win::monitor::Monitor::start()?;
+            Box::new(move || monitor.drain())
+        } else {
+            Box::new(Vec::new)
+        };
+        if cancelled() {
+            return Err("desktop startup cancelled".into());
+        }
+        let session = DesktopSession::start(transport, backends, Mode::DryRun, scope, decision, monitor)?;
         Ok((session, apartment))
     })
 }
@@ -174,6 +287,195 @@ mod tests {
             provider: "fake:demo".into(),
             scope: CaptureScope::FullScreen { display },
         }
+    }
+
+    #[test]
+    fn cloud_child_authenticates_without_provider_request() {
+        let Ok(python) = std::env::var("FREEFALL_PYTHON") else {
+            eprintln!("skipped: FREEFALL_PYTHON not configured");
+            return;
+        };
+        use crate::desktop_provider::PreparedProvider;
+        assert!(
+            start_cloud_synthetic(
+                PathBuf::from(&python),
+                PreparedProvider::test_selection(),
+                CaptureDecision::Denied,
+            )
+            .is_err()
+        );
+        let mut worker = start_cloud(
+            PathBuf::from(python),
+            PreparedProvider::test_selection(),
+            CaptureDecision::Approved,
+            None,
+            false,
+            true,
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let update = worker.try_update().expect("authenticated cloud child");
+            if update.is_some_and(|u| u.frame_available) {
+                break;
+            }
+            assert!(worker.try_finish().is_none(), "cloud worker closed before first frame");
+            assert!(std::time::Instant::now() < deadline, "cloud startup timeout");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // No text submission: this real child test must never call a vendor.
+        worker.request_stop();
+        loop {
+            if let Some(result) = worker.try_finish() {
+                result.unwrap();
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "cloud stop timeout");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn cloud_real_capture_launch_only_restarts() {
+        if std::env::var("FREEFALL_WINDOWS_E2E").as_deref() != Ok("1") {
+            return;
+        }
+        let python = PathBuf::from(std::env::var("FREEFALL_PYTHON").expect("CI Python path"));
+        use crate::desktop_provider::PreparedProvider;
+        assert!(
+            start_cloud_capture(
+                python.clone(),
+                PreparedProvider::test_selection(),
+                CaptureDecision::Denied,
+            )
+            .is_err()
+        );
+        for round in 1..=2 {
+            // The child rejects all text requests, regardless of what the
+            // client sends. The real screen stays inside local IPC.
+            let mut worker = start_cloud(
+                python.clone(),
+                PreparedProvider::test_selection(),
+                CaptureDecision::Approved,
+                None,
+                true,
+                true,
+            )
+            .unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(35);
+            loop {
+                let update = worker.try_update().expect("authenticated real capture child");
+                if update.is_some_and(|u| u.frame_available) {
+                    break;
+                }
+                assert!(
+                    worker.try_finish().is_none(),
+                    "cloud capture worker closed before first frame"
+                );
+                assert!(std::time::Instant::now() < deadline, "cloud capture startup timeout");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            worker.request_stop();
+            loop {
+                if let Some(result) = worker.try_finish() {
+                    result.unwrap();
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline, "cloud capture stop timeout");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            eprintln!("cloud real capture: local launch-only session {round} closed");
+        }
+    }
+
+    #[test]
+    fn cloud_private_launch_only_stops_on_target_exit() {
+        if std::env::var("FREEFALL_WINDOWS_E2E").as_deref() != Ok("1") {
+            return;
+        }
+        use crate::desktop_provider::PreparedProvider;
+        use std::io::{BufRead, BufReader};
+        use std::process::{Child, Command, Stdio};
+
+        struct Fixture(Child);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let python = PathBuf::from(std::env::var("FREEFALL_PYTHON").expect("CI Python path"));
+        let fixture_path = std::env::var("FREEFALL_FIXTURE").expect("CI fixture path");
+        let mut fixture = Fixture(
+            Command::new(fixture_path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let pid = fixture.0.id();
+        let stdout = fixture.0.stdout.take().unwrap();
+        let (ready, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let line = BufReader::new(stdout).lines().next();
+            let _ = ready.send(line);
+        });
+        assert!(
+            receive
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .starts_with("ready pid=")
+        );
+        let app = crate::private_apps::snapshot()
+            .into_iter()
+            .find(|app| app.pid() == pid)
+            .expect("fixture in private picker");
+        let mut worker = start_cloud(
+            python,
+            PreparedProvider::test_selection(),
+            CaptureDecision::Approved,
+            Some(app.scope().unwrap()),
+            true,
+            true,
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(35);
+        // Observe two frame intervals before exit, allowing the server to
+        // validate metadata and empty AX events for repeated frames.
+        let mut ready_since = None;
+        loop {
+            let update = worker.try_update().expect("private cloud child");
+            if update.is_some_and(|u| u.frame_available) {
+                ready_since.get_or_insert_with(std::time::Instant::now);
+            }
+            assert!(
+                worker.try_finish().is_none(),
+                "private cloud session closed prematurely"
+            );
+            if ready_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(2)) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "private cloud readiness timeout");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(fixture);
+        loop {
+            if let Some(result) = worker.try_finish() {
+                assert!(result.is_err(), "target exit must fault the session");
+                break;
+            }
+            let _ = worker.try_update();
+            assert!(
+                std::time::Instant::now() < deadline,
+                "private cloud target exit timeout"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(app.scope().is_err());
+        eprintln!("private cloud: metadata accepted; target exit stopped launch-only session");
     }
 
     #[test]

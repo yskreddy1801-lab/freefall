@@ -66,6 +66,38 @@ impl BrainProcess {
     /// normal user configuration or a provider selected by the environment.
     #[cfg(windows)]
     pub(crate) fn spawn_offline(python: &Path, port: u16, token: &str) -> io::Result<Self> {
+        Self::spawn_local(python, port, token, "freefall.desktop_offline", None)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn spawn_speech(python: &Path, port: u16, token: &str, fixture: bool) -> io::Result<Self> {
+        Self::spawn_local(
+            python,
+            port,
+            token,
+            "freefall.desktop_speech",
+            fixture.then_some("--fixture"),
+        )
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn spawn_live_fixture(python: &Path, port: u16, token: &str) -> io::Result<Self> {
+        Self::spawn_local(python, port, token, "freefall.desktop_live_fixture", None)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn spawn_live_device(python: &Path, port: u16, token: &str) -> io::Result<Self> {
+        Self::spawn_local(
+            python,
+            port,
+            token,
+            "freefall.desktop_live_fixture",
+            Some("--local-device"),
+        )
+    }
+
+    #[cfg(windows)]
+    fn spawn_local(python: &Path, port: u16, token: &str, module: &str, flag: Option<&str>) -> io::Result<Self> {
         if !python.is_absolute() || !python.is_file() || port == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -74,7 +106,7 @@ impl BrainProcess {
         }
         let mut command = Command::new(python);
         command
-            .args(["-I", "-B", "-u", "-m", "freefall.desktop_offline", "--port"])
+            .args(["-I", "-B", "-u", "-m", module, "--port"])
             .arg(port.to_string())
             .env_clear()
             .env("FREEFALL_DESKTOP_SESSION_TOKEN", token)
@@ -82,6 +114,9 @@ impl BrainProcess {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if let Some(flag) = flag {
+            command.arg(flag);
+        }
         // Required Windows runtime/profile/temp variables only. No provider
         // keys, FREEFALL settings, PATH lookup or scripted fake overrides.
         for name in [
@@ -96,6 +131,82 @@ impl BrainProcess {
             if let Some(value) = std::env::var_os(name) {
                 command.env(name, value);
             }
+        }
+        Ok(Self {
+            child: command.spawn()?,
+        })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn spawn_realtime(
+        python: &Path,
+        port: u16,
+        token: &str,
+        provider: &crate::desktop_provider::PreparedProvider,
+        fixture: bool,
+    ) -> io::Result<Self> {
+        if !python.is_absolute() || !python.is_file() || port == 0 || provider.live_disclosure().is_err() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "trusted absolute Python and approved Live route required",
+            ));
+        }
+        let mut command = Command::new(python);
+        provider.apply_environment(&mut command);
+        command
+            .args(["-I", "-B", "-u", "-m", "freefall.desktop_live_cloud", "--port"])
+            .arg(port.to_string())
+            .arg("--provider")
+            .arg(provider.spec())
+            .arg("--endpoint")
+            .arg(provider.endpoint())
+            .env("FREEFALL_DESKTOP_SESSION_TOKEN", token)
+            .current_dir(python.parent().expect("absolute executable has a parent"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if fixture {
+            command.arg("--fixture");
+        }
+        Ok(Self {
+            child: command.spawn()?,
+        })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn spawn_cloud(
+        python: &Path,
+        port: u16,
+        token: &str,
+        provider: &crate::desktop_provider::PreparedProvider,
+        launch_only: bool,
+        private_app: Option<&str>,
+    ) -> io::Result<Self> {
+        if !python.is_absolute() || !python.is_file() || port == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "trusted absolute Python and port required",
+            ));
+        }
+        let mut command = Command::new(python);
+        provider.apply_environment(&mut command);
+        command
+            .args(["-I", "-B", "-u", "-m", "freefall.desktop_cloud", "--port"])
+            .arg(port.to_string())
+            .arg("--provider")
+            .arg(provider.spec())
+            .arg("--endpoint")
+            .arg(provider.endpoint())
+            .env("FREEFALL_DESKTOP_SESSION_TOKEN", token)
+            .current_dir(python.parent().expect("absolute executable has a parent"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if launch_only {
+            command.arg("--launch-only");
+        }
+        if let Some(name) = private_app {
+            command.arg("--private-app").arg(name);
         }
         Ok(Self {
             child: command.spawn()?,

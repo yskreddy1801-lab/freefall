@@ -20,19 +20,34 @@
 //! The `win` module only calls the Windows APIs and is compiled on Windows
 //! (checked from a Mac with `make check-windows`).
 
+pub mod audio;
+pub mod audio_preview;
+pub mod audio_stream;
 pub mod background;
 pub mod brain_process;
+#[cfg(windows)]
+mod credential_store;
 pub mod desktop_preview;
+pub mod desktop_provider;
 #[cfg(windows)]
 pub mod desktop_runtime;
 pub mod desktop_session;
+#[cfg(windows)]
+mod desktop_speech;
 pub mod desktop_worker;
+#[cfg(windows)]
+pub mod duplex_live;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod live_preview;
+pub mod live_window;
 #[cfg(windows)]
 pub mod owned_brain;
+#[cfg(windows)]
+pub mod private_apps;
 pub mod uia;
+pub mod voice_preview;
 pub mod winlist;
 
 #[cfg(windows)]

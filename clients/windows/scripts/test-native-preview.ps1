@@ -1,7 +1,10 @@
 param(
     [Parameter(Mandatory = $true)]
-    [string]$Executable
+    [string]$Executable,
+    [string]$Python,
+    [switch]$Audio
 )
+if ($Audio -and $Python) { throw 'Use either the audio or cloud smoke mode' }
 $ErrorActionPreference = 'Stop'
 
 # Only the child launched by this script is addressed. No global input.
@@ -116,19 +119,95 @@ function Wait-Check([string]$Description, [scriptblock]$Check) {
 
 function Answer-Start([int]$Answer) {
     [FreefallPreviewSmoke]::Command($window, $childPid, 101)
-    Wait-Check 'simulation acknowledgment dialog' {
+    Wait-Check 'native acknowledgment dialog' {
         [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall simulation') -ne [IntPtr]::Zero
     }
     $dialog = [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall simulation')
+    if ($Python) {
+        # Standard MessageBox static text (ID 0xFFFF); inspect only this
+        # process's own dialog, and never print the entire text.
+        $disclosure = [FreefallPreviewSmoke]::Text($dialog, $childPid, 65535)
+        foreach ($required in @('openai:test-model', 'https://api.openai.com/v1/responses', 'synthetic fixture images', 'No actual screen', 'charges')) {
+            if (-not $disclosure.Contains($required)) { throw "Cloud consent missing: $required" }
+        }
+        if ($disclosure.Contains('test-only-credential')) { throw 'Credential exposed in disclosure' }
+    }
     [FreefallPreviewSmoke]::Command($dialog, $childPid, $Answer)
     Wait-Check 'acknowledgment dialog dismissed' {
         [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall simulation') -eq [IntPtr]::Zero
     }
 }
 
-$process = Start-Process -FilePath (Resolve-Path -LiteralPath $Executable).Path -PassThru
+function Enabled([int]$Id) {
+    return [FreefallPreviewSmoke]::IsWindowEnabled([FreefallPreviewSmoke]::Control($window, $childPid, $Id))
+}
+
+function Answer-AudioArm([int]$Answer) {
+    [FreefallPreviewSmoke]::Command($window, $childPid, 101)
+    Wait-Check 'audio consent dialog' {
+        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall local audio consent') -ne [IntPtr]::Zero
+    }
+    $dialog = [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall local audio consent')
+    $disclosure = [FreefallPreviewSmoke]::Text($dialog, $childPid, 65535)
+    foreach ($required in @('Hold Space', 'release to finish', '15 seconds', 'Losing focus cancels', 'never sent to cloud or files')) {
+        if (-not $disclosure.Contains($required)) { throw "Audio consent missing: $required" }
+    }
+    [FreefallPreviewSmoke]::Command($dialog, $childPid, $Answer)
+    Wait-Check 'audio consent dismissed' {
+        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall local audio consent') -eq [IntPtr]::Zero
+    }
+}
+
+$exePath = (Resolve-Path -LiteralPath $Executable).Path
+if ($Python) {
+    # Only this spawned child's environment is changed. Do not access
+    # actual vault entries or live credentials. No model request is sent.
+    $startInfo = [Diagnostics.ProcessStartInfo]::new($exePath)
+    $startInfo.UseShellExecute = $false
+    $startInfo.ArgumentList.Add('--cloud-synthetic')
+    $startInfo.ArgumentList.Add((Resolve-Path -LiteralPath $Python).Path)
+    $startInfo.ArgumentList.Add('openai:test-model')
+    $startInfo.Environment['OPENAI_API_KEY'] = 'test-only-credential'
+    $process = [Diagnostics.Process]::Start($startInfo)
+} else {
+    $process = Start-Process -FilePath $exePath -PassThru
+}
 $childPid = [uint32]$process.Id
 try {
+    if ($Audio) {
+        Wait-Check 'native local audio window' {
+            [FreefallPreviewSmoke]::Find($childPid, 'FreefallLocalAudioPreview', 'Freefall — local audio test') -ne [IntPtr]::Zero
+        }
+        $window = [FreefallPreviewSmoke]::Find($childPid, 'FreefallLocalAudioPreview', 'Freefall — local audio test')
+        Wait-Check 'initial audio controls' {
+            (Enabled 101) -and (Enabled 103) -and -not (Enabled 102) -and -not (Enabled 105)
+        }
+        Answer-AudioArm 7
+        Wait-Check 'declined microphone consent leaves recording disabled' {
+            (Enabled 101) -and -not (Enabled 102) -and -not (Enabled 105) -and
+            [FreefallPreviewSmoke]::Text($window, $childPid, 104) -eq 'Local audio only. No microphone is open.'
+        }
+        Answer-AudioArm 6
+        # Never send Space or click playback. Approval arms only; if the
+        # runner loses foreground, the arm is allowed to cancel immediately.
+        Wait-Check 'approval alone does not start recording' {
+            $status = [FreefallPreviewSmoke]::Text($window, $childPid, 104)
+            ($status.StartsWith('Armed.') -or $status -eq 'Audio stopped. Recording discarded.') -and
+            -not (Enabled 102) -and -not (Enabled 105)
+        }
+        [FreefallPreviewSmoke]::Command($window, $childPid, 103)
+        Wait-Check 'stop resets arm and clears transcript' {
+            (Enabled 101) -and -not (Enabled 102) -and -not (Enabled 105) -and
+            [FreefallPreviewSmoke]::Text($window, $childPid, 104) -eq 'Audio stopped. Recording discarded.' -and
+            [FreefallPreviewSmoke]::Text($window, $childPid, 106) -eq ''
+        }
+        Answer-AudioArm 7
+        [FreefallPreviewSmoke]::Close($window, $childPid)
+        if (-not $process.WaitForExit(12000)) { throw 'Audio preview did not close' }
+        if ($process.ExitCode -ne 0) { throw "Audio preview exit $($process.ExitCode)" }
+        Write-Host 'Native local audio consent smoke passed; no microphone, playback or transcription invoked.'
+        return
+    }
     Wait-Check 'native preview window' {
         [FreefallPreviewSmoke]::Find($childPid, 'FreefallNativePreview', 'Freefall — native simulation') -ne [IntPtr]::Zero
     }
@@ -142,6 +221,27 @@ try {
         -not [FreefallPreviewSmoke]::IsWindowEnabled([FreefallPreviewSmoke]::Control($window, $childPid, 104))
     }
     Answer-Start 6
+    if ($Python) {
+        Wait-Check 'authenticated synthetic cloud session ready' {
+            [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Cloud test ready. Only synthetic images are used.' -and
+            [FreefallPreviewSmoke]::IsWindowEnabled([FreefallPreviewSmoke]::Control($window, $childPid, 104))
+        }
+        # Never click Send. This test validates native consent and actual
+        # child startup, not live provider calls or model responses.
+        [FreefallPreviewSmoke]::Command($window, $childPid, 102)
+        Wait-Check 'cloud session stopped' {
+            [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Session closed.'
+        }
+        Answer-Start 6
+        Wait-Check 'second cloud session ready' {
+            [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Cloud test ready. Only synthetic images are used.'
+        }
+        [FreefallPreviewSmoke]::Close($window, $childPid)
+        if (-not $process.WaitForExit(12000)) { throw 'Cloud preview did not close after session stop' }
+        if ($process.ExitCode -ne 0) { throw "Cloud preview exit $($process.ExitCode)" }
+        Write-Host 'Native cloud consent smoke passed: disclosure, decline, approve, stop, restart, close; no provider request.'
+        return
+    }
     Wait-Check 'session ready' {
         [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Simulated session ready.' -and
         [FreefallPreviewSmoke]::IsWindowEnabled([FreefallPreviewSmoke]::Control($window, $childPid, 104))
@@ -150,6 +250,24 @@ try {
     [FreefallPreviewSmoke]::Command($window, $childPid, 104)
     Wait-Check 'simulated response' {
         [FreefallPreviewSmoke]::Text($window, $childPid, 106).Contains('No screen was read') -and
+        [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Simulated request completed.'
+    }
+    Wait-Check 'response narration available but not active' {
+        (Enabled 108) -and -not (Enabled 109)
+    }
+    [FreefallPreviewSmoke]::Command($window, $childPid, 108)
+    Wait-Check 'voice consent dialog' {
+        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall voice consent') -ne [IntPtr]::Zero
+    }
+    $dialog = [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall voice consent')
+    $disclosure = [FreefallPreviewSmoke]::Text($dialog, $childPid, 65535)
+    foreach ($required in @('installed Windows system voice', 'Nearby people may hear it', 'Stop voice')) {
+        if (-not $disclosure.Contains($required)) { throw "Narration consent missing: $required" }
+    }
+    [FreefallPreviewSmoke]::Command($dialog, $childPid, 7)
+    Wait-Check 'declined narration remains inactive' {
+        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall voice consent') -eq [IntPtr]::Zero -and
+        (Enabled 108) -and -not (Enabled 109) -and
         [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Simulated request completed.'
     }
     [FreefallPreviewSmoke]::Command($window, $childPid, 102)

@@ -1,0 +1,148 @@
+"""One-shot authenticated Windows local speech worker.
+
+Accept only bounded PCM16 24 kHz mono audio. No planner, model download,
+remote STT, configuration loading, screen, or cloud session.
+"""
+
+import argparse
+import asyncio
+import hashlib
+import json
+import logging
+import math
+import os
+import struct
+import sys
+
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+
+from .audio.local_speech import MODELS, LocalTranscription, model_dir, problem
+from .audio.utterance import clean_transcript, heard_speech
+from .server import Hub
+
+RATE = 24000
+MAX_PCM = RATE * 2 * 15
+HEADER = struct.Struct(">BdI")
+MODEL = "whisper:small"
+
+
+class Utterance:
+    def __init__(self):
+        self.pcm = bytearray()
+        self.seq = 0
+        self.started = False
+        self.ended = False
+
+    def accept(self, msg):
+        if self.ended:
+            raise ValueError("utterance ended")
+        if not self.started:
+            if not isinstance(msg, str) or json.loads(msg) != {"type": "speech.begin", "data": {"rate": RATE}}:
+                raise ValueError("expected speech.begin")
+            self.started = True
+            return None
+        if isinstance(msg, bytes):
+            kind, stamp, seq = HEADER.unpack_from(msg)
+            pcm = msg[HEADER.size :]
+            if (
+                kind != 2
+                or not math.isfinite(stamp)
+                or stamp < 0
+                or seq != self.seq + 1
+                or not pcm
+                or len(pcm) % 2
+                or len(pcm) > RATE * 2
+                or len(self.pcm) + len(pcm) > MAX_PCM
+            ):
+                raise ValueError("invalid audio packet")
+            self.seq = seq
+            self.pcm.extend(pcm)
+            return None
+        if json.loads(msg) != {"type": "input.audio.end", "data": {}} or not self.pcm:
+            raise ValueError("invalid utterance end")
+        self.ended = True
+        return bytes(self.pcm)
+
+
+def verify_model():
+    if problem(MODEL):
+        raise ValueError("installed local speech model required")
+    folder = model_dir(MODEL)
+    for name, (_, size, expected) in MODELS[MODEL].files.items():
+        with (folder / name).open("rb") as file:
+            digest = hashlib.file_digest(file, "sha256").hexdigest()
+        if (folder / name).stat().st_size != size or digest != expected:
+            raise ValueError("local speech model integrity check failed")
+
+
+async def transcribe(pcm, *, fixture=False):
+    if fixture:
+        return "local speech transport fixture"
+    if not heard_speech(pcm, RATE):
+        return ""
+    await asyncio.to_thread(verify_model)
+    text = clean_transcript(await LocalTranscription(MODEL).transcribe(pcm, RATE))
+    if len(text.encode("utf-8")) > 16384:
+        raise ValueError("transcript too large")
+    return text
+
+
+class SpeechHub(Hub):
+    def __init__(self, token, *, fixture=False):
+        super().__init__(None, session_token=token)
+        self.fixture = fixture
+        self.used = False
+
+    async def websocket(self, ws):
+        if self.used or ws.request.path != "/v1/session":
+            await ws.close(1008, "speech session unavailable")
+            return
+        self.used = True
+        utterance = Utterance()
+        try:
+            async with asyncio.timeout(10):
+                while (pcm := utterance.accept(await ws.recv())) is None:
+                    pass
+            text = await asyncio.wait_for(transcribe(pcm, fixture=self.fixture), 110)
+            await ws.send(json.dumps({"type": "speech.result", "data": {"text": text}}))
+        except ConnectionClosed:
+            pass
+        except Exception:
+            await ws.close(1008, "local speech request failed")
+        finally:
+            utterance.pcm.clear()
+
+
+async def run(port, token, fixture):
+    logger = logging.getLogger("freefall.desktop.speech")
+    logger.setLevel(logging.WARNING)
+    logger.propagate = False
+    logger.addHandler(logging.NullHandler())
+    hub = SpeechHub(token, fixture=fixture)
+    async with serve(
+        hub.websocket,
+        "127.0.0.1",
+        port,
+        max_size=48013,
+        origins=[None],
+        logger=logger,
+        process_request=hub.authorize_handshake,
+    ):
+        await asyncio.to_thread(sys.stdin.buffer.read)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--fixture", action="store_true")
+    args = parser.parse_args()
+    token = os.environ.pop("FREEFALL_DESKTOP_SESSION_TOKEN", "")
+    if not 1 <= args.port <= 65535 or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
+        return 2
+    asyncio.run(run(args.port, token, args.fixture))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

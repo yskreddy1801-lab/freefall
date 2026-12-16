@@ -24,6 +24,9 @@ pub enum Phase {
 pub struct Preview {
     worker: Option<DesktopWorker>,
     offline: bool,
+    cloud: bool,
+    cloud_capture: bool,
+    cloud_private: bool,
     pub phase: Phase,
     pub busy: bool,
     pub status: String,
@@ -35,6 +38,9 @@ impl Default for Preview {
         Self {
             worker: None,
             offline: false,
+            cloud: false,
+            cloud_capture: false,
+            cloud_private: false,
             phase: Phase::Idle,
             busy: false,
             status: "Start a simulated session.".into(),
@@ -182,9 +188,81 @@ impl Preview {
         Ok(())
     }
 
+    #[cfg(windows)]
+    pub fn start_offline_private(
+        &mut self,
+        python: std::path::PathBuf,
+        app: crate::private_apps::PrivateApp,
+        decision: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_offline_private(python, app, decision)?;
+        self.install(worker, true);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub fn start_cloud_synthetic(
+        &mut self,
+        python: std::path::PathBuf,
+        provider: crate::desktop_provider::PreparedProvider,
+        decision: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_cloud_synthetic(python, provider, decision)?;
+        self.install(worker, true);
+        self.cloud = true;
+        self.status = "Opening authenticated cloud test brain.".into();
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub fn start_cloud_capture(
+        &mut self,
+        python: std::path::PathBuf,
+        provider: crate::desktop_provider::PreparedProvider,
+        decision: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_cloud_capture(python, provider, decision)?;
+        self.install(worker, true);
+        self.cloud = true;
+        self.cloud_capture = true;
+        self.status = "Opening approved cloud screen-sharing session.".into();
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub fn start_cloud_private(
+        &mut self,
+        python: std::path::PathBuf,
+        provider: crate::desktop_provider::PreparedProvider,
+        app: crate::private_apps::PrivateApp,
+        decision: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_cloud_private(python, provider, app, decision)?;
+        self.install(worker, true);
+        self.cloud = true;
+        self.cloud_private = true;
+        self.status = "Opening approved private cloud session.".into();
+        Ok(())
+    }
+
     fn install(&mut self, worker: DesktopWorker, offline: bool) {
         self.worker = Some(worker);
         self.offline = offline;
+        self.cloud = false;
+        self.cloud_capture = false;
+        self.cloud_private = false;
         self.phase = Phase::Starting;
         self.busy = false;
         self.status = if offline {
@@ -202,7 +280,9 @@ impl Preview {
         }
         self.worker.as_ref().ok_or("no session")?.submit_text(text)?;
         self.busy = true;
-        self.status = if self.offline {
+        self.status = if self.cloud {
+            "Waiting for cloud response."
+        } else if self.offline {
             "Waiting for offline brain."
         } else {
             "Waiting for simulated response."
@@ -216,7 +296,9 @@ impl Preview {
             worker.request_stop();
             self.phase = Phase::Stopping;
             self.busy = false;
-            self.status = if self.offline {
+            self.status = if self.cloud {
+                "Closing cloud session."
+            } else if self.offline {
                 "Closing offline session."
             } else {
                 "Closing simulated session."
@@ -246,7 +328,13 @@ impl Preview {
             }
             if self.phase == Phase::Starting && update.frame_available {
                 self.phase = Phase::Ready;
-                self.status = if self.offline {
+                self.status = if self.cloud_private {
+                    "Private cloud ready. Selected application only."
+                } else if self.cloud_capture {
+                    "Cloud capture ready. Primary display is shared."
+                } else if self.cloud {
+                    "Cloud test ready. Only synthetic images are used."
+                } else if self.offline {
                     "Offline brain ready."
                 } else {
                     "Simulated session ready."
@@ -257,7 +345,9 @@ impl Preview {
                 Some(BrainEvent::Say(say)) => self.reply = say.text.chars().take(4096).collect(),
                 Some(BrainEvent::TaskUpdated(task)) if task.state == "done" => {
                     self.busy = false;
-                    self.status = if self.offline {
+                    self.status = if self.cloud {
+                        "Cloud request completed."
+                    } else if self.offline {
                         "Offline request completed."
                     } else {
                         "Simulated request completed."
@@ -268,7 +358,12 @@ impl Preview {
                     worker.request_stop();
                     self.phase = Phase::Stopping;
                     self.busy = false;
-                    self.status = "Offline brain reported an error; closing.".into();
+                    self.status = if self.cloud {
+                        "Cloud brain reported an error; closing."
+                    } else {
+                        "Offline brain reported an error; closing."
+                    }
+                    .into();
                 }
                 _ => {}
             }
@@ -281,7 +376,7 @@ impl Preview {
                 self.status = "Session closed.".into();
             } else {
                 self.phase = Phase::Faulted;
-                self.status = "Simulation stopped with an error. Start a new session.".into();
+                self.status = "Session stopped with an error. Start a new session.".into();
             }
         }
     }

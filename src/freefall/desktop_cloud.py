@@ -1,0 +1,226 @@
+"""Authenticated single-session desktop cloud server.
+
+No MCP endpoint, no user config, no audio/live, no provider override events.
+The native owner obtains consent for the actual capture source. Launch-only
+CI sessions reject all requests that could invoke an external model.
+"""
+
+import argparse
+import asyncio
+import json
+import logging
+import math
+import os
+import struct
+import sys
+import tempfile
+
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+
+from .desktop_provider import prepare, resolve
+from .server import Hub
+from .server.session import Session
+
+_ALLOWED = frozenset(
+    {"media.frame.meta", "input.text.append", "client.state", "computer.command.results", "computer.input.nack"}
+)
+
+
+def session_data(raw, *, private_app=None):
+    if not isinstance(raw, str):
+        raise ValueError("expected session.create")
+    event = json.loads(raw)
+    if event["type"] != "session.create":
+        raise ValueError("expected session.create")
+    data = event["data"]
+    if (
+        data.get("mode") != "dry-run"
+        or data.get("modes") != ["dry-run"]
+        or data.get("drive_consent") is True
+        or data.get("target_app") != private_app
+        or data.get("capture") not in (None, "app" if private_app else "screen")
+        or data.get("platform") != "windows"
+        or data.get("input_backend") != "dry-run"
+    ):
+        raise ValueError("desktop cloud requires primary-display dry-run")
+    displays = data.get("displays")
+    if not isinstance(displays, list) or len(displays) != 1 or displays[0].get("id") != 1:
+        raise ValueError("desktop cloud requires display 1")
+    # No extra capabilities, notes or live provider selection.
+    return {
+        "mode": "dry-run",
+        "modes": ["dry-run"],
+        "displays": displays,
+        "platform": "windows",
+        "capture": "app" if private_app else "screen",
+        "target_app": private_app,
+        "app_notes": False,
+        "confirmations": True,
+        "capabilities": [],
+    }
+
+
+def checked_message(msg, *, launch_only=False, private_app=None):
+    if isinstance(msg, bytes):
+        # Binary media kind 1 is a screen frame; no microphone/voice data.
+        if not msg or msg[0] != 1:
+            raise ValueError("desktop cloud accepts screen frames only")
+        return msg
+    event = json.loads(msg)
+    kind = event["type"]
+    data = event["data"]
+    if not isinstance(data, dict):
+        raise ValueError("desktop cloud event not enabled")
+    if kind == "ax.elements" and private_app:
+        # The shared client emits empty synthetic tables in private DryRun.
+        # Drop them; real accessibility data is not authorized.
+        if data.get("elements") not in (None, []) or not (data.get("elements") == [] or data.get("unchanged") is True):
+            raise ValueError("desktop cloud accessibility data not enabled")
+        return None
+    if kind not in _ALLOWED:
+        raise ValueError("desktop cloud event not enabled")
+    if kind == "input.text.append":
+        if launch_only:
+            raise ValueError("provider requests disabled in launch-only session")
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 16384:
+            raise ValueError("invalid request")
+        event["data"] = {"text": text}
+    elif kind == "client.state":
+        # No client-provided hints or consent change.
+        event["data"] = {"held": []}
+    elif kind == "media.frame.meta":
+        if type(data.get("display")) is not int or data["display"] != 1:
+            raise ValueError("unapproved display")
+        if private_app:
+            region = data.get("region")
+            if (
+                not isinstance(region, list)
+                or len(region) != 4
+                or any(type(v) not in (int, float) or not math.isfinite(v) for v in region)
+                or region[2] <= 0
+                or region[3] <= 0
+                or type(data.get("windows")) is not int
+                or data["windows"] <= 0
+            ):
+                raise ValueError("private frame requires bounded application metadata")
+        elif data.get("region") is not None or data.get("windows") is not None:
+            raise ValueError("capture scope changed")
+    return json.dumps(event)
+
+
+class PrivateFrames:
+    """Stage at most one JPEG until the matching private metadata arrives.
+
+    The authenticated native capture guard establishes pixel ownership;
+    metadata is an additional protocol gate, not independent pixel proof.
+    """
+
+    def __init__(self):
+        self.pending = None
+        self.last_seq = -1
+
+    def accept(self, msg):
+        if isinstance(msg, bytes):
+            if self.pending is not None or len(msg) <= 13:
+                raise ValueError("incomplete private frame")
+            kind, timestamp, seq = struct.unpack_from(">BdI", msg)
+            if kind != 1 or not math.isfinite(timestamp) or timestamp < 0 or seq <= self.last_seq:
+                raise ValueError("invalid private frame sequence")
+            self.pending = (seq, msg)
+            return ()
+        if msg is None:
+            if self.pending is not None:
+                raise ValueError("missing private metadata")
+            return ()
+        event = json.loads(msg)
+        if event["type"] == "media.frame.meta":
+            if self.pending is None or event["data"].get("seq") != self.pending[0]:
+                raise ValueError("unmatched private frame metadata")
+            self.last_seq, frame = self.pending
+            self.pending = None
+            return (frame, msg)
+        if self.pending is not None:
+            raise ValueError("missing private metadata")
+        return (msg,)
+
+
+class DesktopHub(Hub):
+    def __init__(self, cfg, token, *, launch_only=False, private_app=None):
+        super().__init__(cfg, session_token=token)
+        self.used = False
+        self.launch_only = launch_only
+        self.private_app = private_app
+
+    async def websocket(self, ws):
+        if self.used or ws.request.path != "/v1/session":
+            await ws.close(1008, "desktop session unavailable")
+            return
+        self.used = True
+        session = Session(self.cfg, ws)
+        try:
+            await session.create(session_data(await asyncio.wait_for(ws.recv(), 10), private_app=self.private_app))
+            frames = PrivateFrames() if self.private_app else None
+            async for msg in ws:
+                checked = checked_message(msg, launch_only=self.launch_only, private_app=self.private_app)
+                for accepted in frames.accept(checked) if frames else (checked,):
+                    await session.receive(accepted)
+        except ConnectionClosed:
+            pass
+        except Exception:
+            # Do not disclose raw exceptions or request contents.
+            await ws.close(1008, "desktop protocol rejected")
+        finally:
+            await session.close()
+
+
+async def run(port, token, spec, endpoint, *, launch_only=False, private_app=None):
+    logger = logging.getLogger("freefall.desktop.cloud")
+    logger.setLevel(logging.WARNING)
+    logger.propagate = False
+    logger.addHandler(logging.NullHandler())
+    with tempfile.TemporaryDirectory(prefix="freefall-cloud-") as directory:
+        if resolve(spec).endpoint != endpoint:
+            raise ValueError("approved endpoint changed")
+        cfg = prepare(spec, directory)
+        hub = DesktopHub(cfg, token, launch_only=launch_only, private_app=private_app)
+        async with serve(
+            hub.websocket,
+            "127.0.0.1",
+            port,
+            max_size=8 << 20,
+            origins=[None],
+            logger=logger,
+            process_request=hub.authorize_handshake,
+        ):
+            await asyncio.to_thread(sys.stdin.buffer.read)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--provider", required=True)
+    parser.add_argument("--endpoint", required=True)
+    parser.add_argument("--launch-only", action="store_true")
+    parser.add_argument("--private-app")
+    args = parser.parse_args()
+    token = os.environ.pop("FREEFALL_DESKTOP_SESSION_TOKEN", "")
+    if not 1 <= args.port <= 65535 or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
+        return 2
+    if args.private_app is not None and (
+        not args.private_app
+        or len(args.private_app) > 128
+        or not args.private_app.isprintable()
+        or "/" in args.private_app
+        or "\\" in args.private_app
+    ):
+        return 2
+    asyncio.run(
+        run(args.port, token, args.provider, args.endpoint, launch_only=args.launch_only, private_app=args.private_app)
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

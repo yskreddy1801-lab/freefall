@@ -1,4 +1,4 @@
-//! Native Win32 preview. Real primary-display capture is an explicit local-only test mode.
+//! Native Win32 preview. Real cloud capture requires separate explicit approval.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(not(windows))]
@@ -10,16 +10,48 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let (python, capture) = match args.as_slice() {
-        [] => (None, false),
-        [flag, path] if flag == "--offline-brain" => (Some(std::path::PathBuf::from(path)), false),
-        [flag, path] if flag == "--offline-capture" => (Some(std::path::PathBuf::from(path)), true),
+    let private = args
+        .first()
+        .is_some_and(|arg| arg == "--offline-private" || arg == "--cloud-vault-private");
+    let (python, capture, cloud, vault) = match args.as_slice() {
+        [] => (None, false, None, false),
+        [flag, path] if flag == "--offline-brain" => (Some(std::path::PathBuf::from(path)), false, None, false),
+        [flag, path] if flag == "--offline-capture" || flag == "--offline-private" => {
+            (Some(std::path::PathBuf::from(path)), true, None, false)
+        }
+        [flag, path, spec] if flag == "--cloud-synthetic" && spec.to_str().is_some() => (
+            Some(std::path::PathBuf::from(path)),
+            false,
+            spec.to_str().map(str::to_owned),
+            false,
+        ),
+        [flag, path, spec] if flag == "--cloud-vault-synthetic" && spec.to_str().is_some() => (
+            Some(std::path::PathBuf::from(path)),
+            false,
+            spec.to_str().map(str::to_owned),
+            true,
+        ),
+        [flag, path, spec]
+            if (flag == "--cloud-vault-capture" || flag == "--cloud-vault-private") && spec.to_str().is_some() =>
+        {
+            (
+                Some(std::path::PathBuf::from(path)),
+                true,
+                spec.to_str().map(str::to_owned),
+                true,
+            )
+        }
         _ => {
             eprintln!("usage: freefall-native-preview [--offline-brain|--offline-capture ABSOLUTE_PYTHON]");
+            eprintln!("       freefall-native-preview --offline-private ABSOLUTE_PYTHON");
+            eprintln!("       freefall-native-preview --cloud-synthetic ABSOLUTE_PYTHON VENDOR:MODEL");
+            eprintln!("       freefall-native-preview --cloud-vault-synthetic ABSOLUTE_PYTHON VENDOR:MODEL");
+            eprintln!("       freefall-native-preview --cloud-vault-capture ABSOLUTE_PYTHON VENDOR:MODEL");
+            eprintln!("       freefall-native-preview --cloud-vault-private ABSOLUTE_PYTHON VENDOR:MODEL");
             std::process::exit(2);
         }
     };
-    if let Err(error) = app::run(python, capture) {
+    if let Err(error) = app::run(python, capture, cloud, vault, private) {
         eprintln!("native preview: {error}");
         std::process::exit(1);
     }
@@ -30,20 +62,25 @@ mod app {
     use std::cell::RefCell;
     use std::path::PathBuf;
 
+    use freefall_windows::audio::AudioConsent;
     use freefall_windows::desktop_preview::{Phase, Preview};
+    use freefall_windows::desktop_provider::PreparedProvider;
     use freefall_windows::desktop_session::CaptureDecision;
+    use freefall_windows::private_apps::{self, PrivateApp};
+    use freefall_windows::voice_preview::{VoicePreview, approved_text};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
     use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL,
-        ES_MULTILINE, ES_READONLY, GetDlgItem, GetMessageW, GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW,
-        IDYES, IsDialogMessageW, KillTimer, LoadCursorW, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW,
-        PostQuitMessage, RegisterClassW, SW_SHOW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION,
-        WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+        BN_CLICKED, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CBS_DROPDOWNLIST, CreateWindowExW, DefWindowProcW,
+        DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, ES_MULTILINE, ES_READONLY, GetDlgItem, GetMessageW,
+        GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW, IDYES, IsDialogMessageW, KillTimer, LoadCursorW,
+        MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
+        SendMessageW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE,
+        WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU,
+        WS_TABSTOP, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
 
@@ -53,13 +90,22 @@ mod app {
     const SEND: i32 = 104;
     const STATUS: i32 = 105;
     const REPLY: i32 = 106;
+    const APP_PICKER: i32 = 107;
+    const SPEAK: i32 = 108;
+    const STOP_VOICE: i32 = 109;
 
     #[derive(Default)]
     struct Ui {
         preview: Preview,
+        voice: VoicePreview,
         closing: bool,
         offline_python: Option<PathBuf>,
         capture: bool,
+        cloud: Option<String>,
+        vault: bool,
+        prompting: bool,
+        private: bool,
+        apps: Vec<PrivateApp>,
     }
 
     thread_local! {
@@ -104,29 +150,156 @@ mod app {
 
     fn render(hwnd: HWND) {
         // Release the state borrow before any window API can reenter wndproc.
-        let (start, stop, send, status, reply) = UI.with_borrow(|ui| {
+        let (start, stop, send, speak, stop_voice, status, reply) = UI.with_borrow(|ui| {
             let p = &ui.preview;
             (
-                !ui.closing && !p.is_open(),
+                !ui.closing && !ui.prompting && !p.is_open() && !ui.voice.is_busy(),
                 !ui.closing && matches!(p.phase, Phase::Starting | Phase::Ready),
-                !ui.closing && p.phase == Phase::Ready && !p.busy,
-                p.status.clone(),
+                !ui.closing && !ui.prompting && p.phase == Phase::Ready && !p.busy && !ui.voice.is_busy(),
+                !ui.closing
+                    && !ui.prompting
+                    && p.phase == Phase::Ready
+                    && !p.busy
+                    && !ui.voice.is_busy()
+                    && approved_text(AudioConsent::Approved, &p.reply).is_ok(),
+                ui.voice.is_busy(),
+                if ui.voice.is_busy() {
+                    "Reading response aloud. Stop voice to cancel.".into()
+                } else {
+                    p.status.clone()
+                },
                 p.reply.clone(),
             )
         });
         enable(hwnd, START, start);
+        enable(hwnd, APP_PICKER, start);
         enable(hwnd, STOP, stop);
         enable(hwnd, SEND, send);
         enable(hwnd, REQUEST, send);
+        enable(hwnd, SPEAK, speak);
+        enable(hwnd, STOP_VOICE, stop_voice);
         set_text(hwnd, STATUS, &status);
         set_text(hwnd, REPLY, &reply);
+    }
+
+    fn selected_app(hwnd: HWND) -> Result<PrivateApp, String> {
+        // SAFETY: the owned dropdown and synchronous index query; no pointer payload.
+        let index = unsafe {
+            let picker = GetDlgItem(Some(hwnd), APP_PICKER).map_err(|_| "application picker unavailable")?;
+            SendMessageW(picker, CB_GETCURSEL, None, None).0
+        };
+        if index < 0 {
+            return Err("select an application first".into());
+        }
+        UI.with_borrow(|ui| {
+            ui.apps
+                .get(index as usize)
+                .cloned()
+                .ok_or("invalid application selection".into())
+        })
+    }
+
+    fn speak_response(hwnd: HWND) -> Result<(), String> {
+        let snapshot = UI.with_borrow_mut(|ui| {
+            if ui.closing || ui.prompting || ui.voice.is_busy() || ui.preview.phase != Phase::Ready || ui.preview.busy {
+                return Err("response narration unavailable".to_owned());
+            }
+            let text = approved_text(AudioConsent::Approved, &ui.preview.reply)?;
+            ui.prompting = true;
+            Ok(text)
+        })?;
+        render(hwnd);
+        // SAFETY: native owned consent dialog, defaults to No.
+        let approved = unsafe {
+            MessageBoxW(
+                Some(hwnd),
+                w!(
+                    "Read the displayed response aloud through the installed Windows system voice? Nearby people may hear it. Stop voice or Stop session cancels. No external TTS service is called by Freefall."
+                ),
+                w!("Freefall voice consent"),
+                MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
+            ) == IDYES
+        };
+        UI.with_borrow_mut(|ui| {
+            ui.prompting = false;
+            if approved
+                && !ui.closing
+                && ui.preview.phase == Phase::Ready
+                && !ui.preview.busy
+                && ui.preview.reply == snapshot
+            {
+                ui.voice.speak(AudioConsent::Approved, &snapshot)?;
+            }
+            Ok(())
+        })
     }
 
     fn command(hwnd: HWND, id: i32) {
         let result = match id {
             START => {
-                let (python, capture) = UI.with_borrow(|ui| (ui.offline_python.clone(), ui.capture));
-                let disclosure = if capture {
+                let selection = UI.with_borrow_mut(|ui| {
+                    if ui.closing || ui.prompting || ui.preview.is_open() || ui.voice.is_busy() {
+                        return None;
+                    }
+                    ui.prompting = true;
+                    Some((
+                        ui.offline_python.clone(),
+                        ui.capture,
+                        ui.cloud.clone(),
+                        ui.vault,
+                        ui.private,
+                    ))
+                });
+                let Some((python, capture, cloud, vault, private)) = selection else {
+                    return;
+                };
+                let app = match private.then(|| selected_app(hwnd)).transpose() {
+                    Ok(app) => app,
+                    Err(error) => {
+                        UI.with_borrow_mut(|ui| {
+                            ui.prompting = false;
+                            ui.preview.status = error;
+                        });
+                        render(hwnd);
+                        return;
+                    }
+                };
+                let prepare = if vault {
+                    PreparedProvider::from_windows_vault
+                } else {
+                    PreparedProvider::from_environment
+                };
+                let prepared = match cloud.as_deref().map(prepare).transpose() {
+                    Ok(p) => p,
+                    Err(error) => {
+                        UI.with_borrow_mut(|ui| {
+                            ui.prompting = false;
+                            ui.preview.status = error;
+                        });
+                        render(hwnd);
+                        return;
+                    }
+                };
+                let cloud_text: Vec<u16>;
+                let disclosure = if let Some(app) = &app {
+                    let text = match &prepared {
+                        Some(provider) => app.cloud_disclosure(provider),
+                        None => app.disclosure(),
+                    };
+                    cloud_text = text.encode_utf16().chain(Some(0)).collect();
+                    PCWSTR(cloud_text.as_ptr())
+                } else if let Some(provider) = &prepared {
+                    let scope = if capture {
+                        "Share the ENTIRE PRIMARY DISPLAY, including any visible sensitive data, with this provider when you submit a request. OpenRouter may route data to its downstream model provider. No microphone or real input actions. Windows shows a capture border. Stop or Close ends the session; Esc twice is also supported except when elevated windows prevent the shortcut. Provider charges and retention apply. Previously sent data cannot be recalled. Start sharing?"
+                    } else {
+                        "Only synthetic fixture images and your typed requests are sent. No actual screen or microphone is captured. Provider charges and retention may apply. Start?"
+                    };
+                    cloud_text = format!("{} {scope}", provider.disclosure())
+                        .encode_utf16()
+                        .chain(Some(0))
+                        .collect();
+                    PCWSTR(cloud_text.as_ptr())
+                } else if capture {
                     w!(
                         "Share the entire primary display (including visible private information) with the local offline test brain until Stop or Close? Frames go to the trusted local Python process only, with no external model, audio, or real input. Windows shows a capture border. Press Esc twice to stop; elevated windows may block that shortcut, so use Stop or Close. Start sharing?"
                     )
@@ -144,25 +317,78 @@ mod app {
                     MessageBoxW(
                         Some(hwnd),
                         disclosure,
-                        w!("Freefall simulation"),
+                        if private && cloud.is_some() {
+                            w!("Freefall private cloud sharing")
+                        } else if private {
+                            w!("Freefall private application sharing")
+                        } else if capture && cloud.is_some() {
+                            w!("Freefall cloud screen sharing")
+                        } else {
+                            w!("Freefall simulation")
+                        },
                         MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
                     ) == IDYES
                 };
-                if !approved {
+                let allowed = UI.with_borrow_mut(|ui| {
+                    ui.prompting = false;
+                    approved && !ui.closing && !ui.preview.is_open()
+                });
+                if !allowed {
+                    render(hwnd);
                     return;
                 }
-                UI.with_borrow_mut(|ui| match python {
-                    Some(path) if capture => ui.preview.start_offline_capture(path, CaptureDecision::Approved),
-                    Some(path) => ui.preview.start_offline(path, true),
-                    None => ui.preview.start(true),
+                UI.with_borrow_mut(|ui| {
+                    if let Some(app) = app {
+                        return match (python, prepared) {
+                            (Some(path), Some(provider)) if vault => {
+                                ui.preview
+                                    .start_cloud_private(path, provider, app, CaptureDecision::Approved)
+                            }
+                            (Some(_), Some(_)) => Err("private cloud sharing requires Windows vault mode".into()),
+                            (Some(path), None) => {
+                                ui.preview.start_offline_private(path, app, CaptureDecision::Approved)
+                            }
+                            (None, _) => Err("trusted Python executable required".into()),
+                        };
+                    }
+                    match (python, prepared) {
+                        (Some(path), Some(provider)) if capture && vault => {
+                            ui.preview
+                                .start_cloud_capture(path, provider, CaptureDecision::Approved)
+                        }
+                        (Some(_), Some(_)) if capture => Err("real cloud capture requires Windows vault mode".into()),
+                        (Some(path), Some(provider)) => {
+                            ui.preview
+                                .start_cloud_synthetic(path, provider, CaptureDecision::Approved)
+                        }
+                        (Some(path), None) if capture => {
+                            ui.preview.start_offline_capture(path, CaptureDecision::Approved)
+                        }
+                        (Some(path), None) => ui.preview.start_offline(path, true),
+                        (None, None) => ui.preview.start(true),
+                        (None, Some(_)) => Err("trusted Python executable required".into()),
+                    }
                 })
             }
             STOP => {
-                UI.with_borrow_mut(|ui| ui.preview.stop());
+                UI.with_borrow_mut(|ui| {
+                    ui.voice.stop();
+                    ui.preview.stop();
+                });
                 Ok(())
             }
+            STOP_VOICE => {
+                UI.with_borrow_mut(|ui| ui.voice.stop());
+                Ok(())
+            }
+            SPEAK => speak_response(hwnd),
             SEND => request(hwnd).and_then(|text| {
-                UI.with_borrow_mut(|ui| ui.preview.submit(text))?;
+                UI.with_borrow_mut(|ui| {
+                    if ui.closing || ui.prompting || ui.voice.is_busy() {
+                        return Err("request unavailable during consent or narration".into());
+                    }
+                    ui.preview.submit(text)
+                })?;
                 set_text(hwnd, REQUEST, "");
                 Ok(())
             }),
@@ -183,7 +409,13 @@ mod app {
             WM_TIMER => {
                 let close = UI.with_borrow_mut(|ui| {
                     ui.preview.poll();
-                    ui.closing && !ui.preview.is_open()
+                    if ui.preview.phase != Phase::Ready {
+                        ui.voice.stop();
+                    }
+                    if ui.voice.poll().is_some_and(|result| result.is_err()) && ui.preview.phase == Phase::Ready {
+                        ui.preview.status = "System voice unavailable or playback failed.".into();
+                    }
+                    ui.closing && !ui.prompting && !ui.preview.is_open() && !ui.voice.is_busy()
                 });
                 if close {
                     // SAFETY: destroy only our own window after worker cleanup.
@@ -196,8 +428,9 @@ mod app {
             WM_CLOSE => {
                 let close = UI.with_borrow_mut(|ui| {
                     ui.closing = true;
+                    ui.voice.stop();
                     ui.preview.stop();
-                    !ui.preview.is_open()
+                    !ui.prompting && !ui.preview.is_open() && !ui.voice.is_busy()
                 });
                 if close {
                     // SAFETY: no active worker remains.
@@ -208,7 +441,10 @@ mod app {
                 LRESULT(0)
             }
             WM_DESTROY => {
-                UI.with_borrow_mut(|ui| ui.preview.stop());
+                UI.with_borrow_mut(|ui| {
+                    ui.voice.stop();
+                    ui.preview.stop();
+                });
                 // SAFETY: our own timer and message loop.
                 unsafe {
                     let _ = KillTimer(Some(hwnd), 1);
@@ -248,11 +484,21 @@ mod app {
         }
     }
 
-    pub fn run(python: Option<PathBuf>, capture: bool) -> windows::core::Result<()> {
+    pub fn run(
+        python: Option<PathBuf>,
+        capture: bool,
+        cloud: Option<String>,
+        vault: bool,
+        private: bool,
+    ) -> windows::core::Result<()> {
         let offline = python.is_some();
+        let cloud_mode = cloud.is_some();
         UI.with_borrow_mut(|ui| {
             ui.offline_python = python;
             ui.capture = capture;
+            ui.cloud = cloud;
+            ui.vault = vault;
+            ui.private = private;
         });
         if capture {
             // SAFETY: before creating any window, align capture coordinates
@@ -277,12 +523,20 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                w!("Freefall — native simulation"),
+                if private && cloud_mode {
+                    w!("Freefall — private cloud sharing")
+                } else if private {
+                    w!("Freefall — private application sharing")
+                } else if capture && cloud_mode {
+                    w!("Freefall — cloud screen sharing")
+                } else {
+                    w!("Freefall — native simulation")
+                },
                 WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                 120,
                 120,
                 640,
-                400,
+                435,
                 None,
                 None,
                 Some(instance.into()),
@@ -291,7 +545,15 @@ mod app {
             child(
                 hwnd,
                 w!("STATIC"),
-                if capture {
+                if private && cloud_mode {
+                    w!("PRIVATE CLOUD — selected application only; Stop to end")
+                } else if private {
+                    w!("PRIVATE — selected application only; local offline brain")
+                } else if cloud_mode && capture {
+                    w!("CLOUD SCREEN SHARING — entire primary display; Stop to end")
+                } else if cloud_mode {
+                    w!("CLOUD TEST — typed requests and synthetic images only")
+                } else if capture {
                     w!("REAL PRIMARY DISPLAY — local offline brain only; Stop to end sharing")
                 } else if offline {
                     w!("OFFLINE BRAIN — synthetic frames, no real screen or audio")
@@ -303,6 +565,37 @@ mod app {
                 [16, 16, 580, 24],
             )?;
             child(hwnd, w!("STATIC"), w!(""), 0, STATUS, [16, 48, 580, 36])?;
+            if private {
+                let picker = child(
+                    hwnd,
+                    w!("COMBOBOX"),
+                    w!(""),
+                    WS_TABSTOP.0 | CBS_DROPDOWNLIST as u32,
+                    APP_PICKER,
+                    [340, 88, 244, 180],
+                )?;
+                let mut added = Vec::new();
+                for app in private_apps::snapshot() {
+                    let label: Vec<u16> = app.label().encode_utf16().chain(Some(0)).collect();
+                    let index = SendMessageW(picker, CB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize))).0;
+                    if index != added.len() as isize {
+                        // A failed insertion or unexpected order cannot be
+                        // mapped safely to a process. Fail the picker closed.
+                        added.clear();
+                        break;
+                    }
+                    added.push(app);
+                }
+                UI.with_borrow_mut(|ui| {
+                    ui.apps = added;
+                    ui.preview.status = if ui.apps.is_empty() {
+                        "No selectable app. Reopen after starting an application."
+                    } else {
+                        "Select a running application, then Start."
+                    }
+                    .into();
+                });
+            }
             child(
                 hwnd,
                 w!("BUTTON"),
@@ -345,6 +638,22 @@ mod app {
                 REPLY,
                 [16, 234, 564, 88],
             )?;
+            child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Read response aloud"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                SPEAK,
+                [16, 330, 200, 28],
+            )?;
+            child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Stop voice"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                STOP_VOICE,
+                [228, 330, 130, 28],
+            )?;
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 150, None) == 0 {
                 let error = windows::core::Error::from_thread();
@@ -357,7 +666,10 @@ mod app {
                 let result = GetMessageW(&mut msg, None, 0, 0).0;
                 if result == -1 {
                     let error = windows::core::Error::from_thread();
-                    UI.with_borrow_mut(|ui| ui.preview.stop());
+                    UI.with_borrow_mut(|ui| {
+                        ui.voice.stop();
+                        ui.preview.stop();
+                    });
                     return Err(error);
                 }
                 if result == 0 {

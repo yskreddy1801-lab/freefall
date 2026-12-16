@@ -258,6 +258,7 @@ pub struct WinCapture {
     d3d: D3d,
     jpeg: Jpeg,
     monitors: Vec<Monitor>,
+    primary_only: bool,
     /// Private mode: the bound app instance. None: full screen only.
     target: Option<TargetBinding>,
 }
@@ -282,8 +283,35 @@ impl WinCapture {
             jpeg,
             monitors,
             streams: HashMap::new(),
+            primary_only: false,
             target,
         })
+    }
+
+    /// Cloud sessions advertise and capture only the primary monitor.
+    /// A display change must close the session rather than retarget it.
+    pub(crate) fn primary_only(target: Option<TargetBinding>) -> Result<Self, String> {
+        let mut capture = Self::new(target)?;
+        capture.monitors.truncate(1);
+        capture.primary_only = true;
+        Ok(capture)
+    }
+
+    fn check_primary(&self, display: u32, plan: &CapturePlan) -> Result<(), String> {
+        if !self.primary_only {
+            return Ok(());
+        }
+        let current = monitors();
+        let approved = &self.monitors[0];
+        if display != 1
+            || plan.keep.is_some() != self.target.is_some()
+            || current
+                .first()
+                .is_none_or(|m| m.handle != approved.handle || m.rect != approved.rect)
+        {
+            return Err("capture: approved primary display changed; restart with fresh consent".into());
+        }
+        Ok(())
     }
 
     fn interop() -> Result<IGraphicsCaptureItemInterop, String> {
@@ -364,14 +392,26 @@ impl Capture for WinCapture {
     }
 
     fn windows(&self) -> Vec<WindowInfo> {
-        probe::windows().into_iter().map(|(_, w)| w).collect()
+        if self.primary_only && self.target.is_none() {
+            return Vec::new();
+        }
+        probe::windows()
+            .into_iter()
+            .filter(|(h, w)| !self.primary_only || probe::pid_of(probe::hwnd(*h)) == w.owner.pid)
+            .map(|(_, w)| w)
+            .collect()
     }
 
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
+        self.check_primary(display, plan)?;
+        if self.target.is_some() && plan.keep.is_none() {
+            return Err("capture: Private mode cannot fall back to full display".into());
+        }
         let Some(keep) = &plan.keep else {
             // Full screen: the monitor, cropped to the plan's region.
             let (img, rect) = self.monitor_stream(display)?;
             let img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            self.check_primary(display, plan)?;
             return self.encode(img, None);
         };
         // Private mode: only the bound instance's own windows, each from its
@@ -381,6 +421,9 @@ impl Capture for WinCapture {
         let order = winlist::paint_order(&windows, target);
         let mut wanted: Vec<(isize, [f64; 4], [f64; 4])> = Vec::new();
         for (hwnd, rect) in order {
+            if self.primary_only && probe::pid_of(probe::hwnd(hwnd)) != target.pid {
+                continue;
+            }
             // The app the window belongs to (a Store app frame: the app, not the frame host).
             let (pid, _) = probe::owner_of(probe::hwnd(hwnd));
             if pid != target.pid || probe::start_time(pid) != Some(target.start_time) {
@@ -400,14 +443,20 @@ impl Capture for WinCapture {
         self.streams.retain(|k, _| *k < 0 || live.contains(k));
         let mut images: Vec<(Bgra, [f64; 4], [f64; 4])> = Vec::new();
         for (hwnd, rect, part) in wanted {
+            if self.primary_only && probe::pid_of(probe::hwnd(hwnd)) != target.pid {
+                return Err("capture: direct window owner changed".into());
+            }
             let img = self.window_image(hwnd)?.clone();
             // Checked again after the read: a Store frame can be handed to
             // another app between the check above and the capture. Its pixels
             // are dropped, never composited.
             let (pid, _) = probe::owner_of(probe::hwnd(hwnd));
-            if pid != target.pid || probe::start_time(pid) != Some(target.start_time) {
+            if pid != target.pid
+                || probe::start_time(pid) != Some(target.start_time)
+                || (self.primary_only && probe::pid_of(probe::hwnd(hwnd)) != target.pid)
+            {
                 self.streams.remove(&hwnd);
-                continue;
+                return Err("capture: window owner changed during capture".into());
             }
             images.push((img, rect, part));
         }
@@ -423,6 +472,7 @@ impl Capture for WinCapture {
             })
             .collect();
         let img = frame::composite(plan.region, &layers);
+        self.check_primary(display, plan)?;
         self.encode(img, Some(target))
     }
 }

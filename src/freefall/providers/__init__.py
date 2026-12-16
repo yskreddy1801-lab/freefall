@@ -56,6 +56,14 @@ def instantiate(module: Any, suffix: str, rest: str, config: Config, **extra: An
 
 def get_provider(spec: str, config: Config | None = None) -> Provider:
     config = config or Config()
+    # Restricted desktop launches use a dedicated exact-route transport.
+    # Normal CLI/macOS adapters and their configuration remain unchanged.
+    from ..desktop_provider import DesktopProviderConfig
+
+    if isinstance(config, DesktopProviderConfig):
+        from ..desktop_cloud_http import DesktopCloudProvider
+
+        return DesktopCloudProvider(spec, config)
     vendor, model = split_spec(spec)
     mod_name = VENDORS.get(vendor)
     if mod_name is None:
