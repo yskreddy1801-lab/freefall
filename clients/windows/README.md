@@ -550,3 +550,20 @@ bounded response and cancellation by owned-child teardown. Transcript is
 for review only. Fixture child tests validate IPC without model weights
 or hardware; the real ONNX inference and native UI remain unvalidated.
 No live voice or cloud audio enabled. No OS-level network sandbox.
+
+### Explicit local response narration
+
+CI 49751817444 passed 77 Windows library tests including the actual owned
+speech fixture child, Python Windows/Ubuntu and private-cloud launch-only
+regression. Applied 1 reported formatting hunk. Main native preview now
+has Read response aloud and Stop voice controls. One-shot default-No
+consent covers the exact displayed response snapshot. No automatic
+narration or remote TTS API. Uses Windows SAPI ISpVoice with installed
+system voice and its own COM worker, asynchronous plain-text (not SSML or
+filename) synthesis, bounded 1600 UTF-16 units and 90-second wait, cancel
+on Stop voice, session stop/fault or Close. Playback uses SAPI's default
+output, not the WASAPI PCM recorder. Installed voice/OS are trusted;
+there is no OS network sandbox. Mock tests validate consent, bounds,
+overlap and cancellation; native pre-device denial tests do not speak.
+Physical voice output and UI acceptance remain unvalidated. Cloud/live
+voice transport, continuous listening and automatic narration remain off.

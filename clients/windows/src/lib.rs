@@ -42,6 +42,7 @@ pub mod owned_brain;
 #[cfg(windows)]
 pub mod private_apps;
 pub mod uia;
+pub mod voice_preview;
 pub mod winlist;
 
 #[cfg(windows)]

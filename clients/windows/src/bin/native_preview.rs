@@ -62,10 +62,12 @@ mod app {
     use std::cell::RefCell;
     use std::path::PathBuf;
 
+    use freefall_windows::audio::AudioConsent;
     use freefall_windows::desktop_preview::{Phase, Preview};
     use freefall_windows::desktop_provider::PreparedProvider;
     use freefall_windows::desktop_session::CaptureDecision;
     use freefall_windows::private_apps::{self, PrivateApp};
+    use freefall_windows::voice_preview::{VoicePreview, approved_text};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -89,10 +91,13 @@ mod app {
     const STATUS: i32 = 105;
     const REPLY: i32 = 106;
     const APP_PICKER: i32 = 107;
+    const SPEAK: i32 = 108;
+    const STOP_VOICE: i32 = 109;
 
     #[derive(Default)]
     struct Ui {
         preview: Preview,
+        voice: VoicePreview,
         closing: bool,
         offline_python: Option<PathBuf>,
         capture: bool,
@@ -145,13 +150,20 @@ mod app {
 
     fn render(hwnd: HWND) {
         // Release the state borrow before any window API can reenter wndproc.
-        let (start, stop, send, status, reply) = UI.with_borrow(|ui| {
+        let (start, stop, send, speak, stop_voice, status, reply) = UI.with_borrow(|ui| {
             let p = &ui.preview;
             (
-                !ui.closing && !ui.prompting && !p.is_open(),
+                !ui.closing && !ui.prompting && !p.is_open() && !ui.voice.is_busy(),
                 !ui.closing && matches!(p.phase, Phase::Starting | Phase::Ready),
-                !ui.closing && p.phase == Phase::Ready && !p.busy,
-                p.status.clone(),
+                !ui.closing && !ui.prompting && p.phase == Phase::Ready && !p.busy && !ui.voice.is_busy(),
+                !ui.closing
+                    && !ui.prompting
+                    && p.phase == Phase::Ready
+                    && !p.busy
+                    && !ui.voice.is_busy()
+                    && approved_text(AudioConsent::Approved, &p.reply).is_ok(),
+                ui.voice.is_busy(),
+                if ui.voice.is_busy() { "Reading response aloud. Stop voice to cancel.".into() } else { p.status.clone() },
                 p.reply.clone(),
             )
         });
@@ -160,6 +172,8 @@ mod app {
         enable(hwnd, STOP, stop);
         enable(hwnd, SEND, send);
         enable(hwnd, REQUEST, send);
+        enable(hwnd, SPEAK, speak);
+        enable(hwnd, STOP_VOICE, stop_voice);
         set_text(hwnd, STATUS, &status);
         set_text(hwnd, REPLY, &reply);
     }
@@ -181,11 +195,41 @@ mod app {
         })
     }
 
+    fn speak_response(hwnd: HWND) -> Result<(), String> {
+        let snapshot = UI.with_borrow_mut(|ui| {
+            if ui.closing || ui.prompting || ui.voice.is_busy() || ui.preview.phase != Phase::Ready || ui.preview.busy {
+                return Err("response narration unavailable".to_owned());
+            }
+            let text = approved_text(AudioConsent::Approved, &ui.preview.reply)?;
+            ui.prompting = true;
+            Ok(text)
+        })?;
+        render(hwnd);
+        // SAFETY: native owned consent dialog, defaults to No.
+        let approved = unsafe {
+            MessageBoxW(
+                Some(hwnd),
+                w!("Read the displayed response aloud through the installed Windows system voice? Nearby people may hear it. Stop voice or Stop session cancels. No external TTS service is called by Freefall."),
+                w!("Freefall voice consent"),
+                MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
+            ) == IDYES
+        };
+        UI.with_borrow_mut(|ui| {
+            ui.prompting = false;
+            if approved && !ui.closing && ui.preview.phase == Phase::Ready && !ui.preview.busy
+                && ui.preview.reply == snapshot
+            {
+                ui.voice.speak(AudioConsent::Approved, &snapshot)?;
+            }
+            Ok(())
+        })
+    }
+
     fn command(hwnd: HWND, id: i32) {
         let result = match id {
             START => {
                 let selection = UI.with_borrow_mut(|ui| {
-                    if ui.closing || ui.prompting || ui.preview.is_open() {
+                    if ui.closing || ui.prompting || ui.preview.is_open() || ui.voice.is_busy() {
                         return None;
                     }
                     ui.prompting = true;
@@ -318,11 +362,24 @@ mod app {
                 })
             }
             STOP => {
-                UI.with_borrow_mut(|ui| ui.preview.stop());
+                UI.with_borrow_mut(|ui| {
+                    ui.voice.stop();
+                    ui.preview.stop();
+                });
                 Ok(())
             }
+            STOP_VOICE => {
+                UI.with_borrow_mut(|ui| ui.voice.stop());
+                Ok(())
+            }
+            SPEAK => speak_response(hwnd),
             SEND => request(hwnd).and_then(|text| {
-                UI.with_borrow_mut(|ui| ui.preview.submit(text))?;
+                UI.with_borrow_mut(|ui| {
+                    if ui.closing || ui.prompting || ui.voice.is_busy() {
+                        return Err("request unavailable during consent or narration".into());
+                    }
+                    ui.preview.submit(text)
+                })?;
                 set_text(hwnd, REQUEST, "");
                 Ok(())
             }),
@@ -343,7 +400,13 @@ mod app {
             WM_TIMER => {
                 let close = UI.with_borrow_mut(|ui| {
                     ui.preview.poll();
-                    ui.closing && !ui.preview.is_open()
+                    if ui.preview.phase != Phase::Ready {
+                        ui.voice.stop();
+                    }
+                    if ui.voice.poll().is_some_and(|result| result.is_err()) && ui.preview.phase == Phase::Ready {
+                        ui.preview.status = "System voice unavailable or playback failed.".into();
+                    }
+                    ui.closing && !ui.prompting && !ui.preview.is_open() && !ui.voice.is_busy()
                 });
                 if close {
                     // SAFETY: destroy only our own window after worker cleanup.
@@ -356,8 +419,9 @@ mod app {
             WM_CLOSE => {
                 let close = UI.with_borrow_mut(|ui| {
                     ui.closing = true;
+                    ui.voice.stop();
                     ui.preview.stop();
-                    !ui.preview.is_open()
+                    !ui.prompting && !ui.preview.is_open() && !ui.voice.is_busy()
                 });
                 if close {
                     // SAFETY: no active worker remains.
@@ -368,7 +432,10 @@ mod app {
                 LRESULT(0)
             }
             WM_DESTROY => {
-                UI.with_borrow_mut(|ui| ui.preview.stop());
+                UI.with_borrow_mut(|ui| {
+                    ui.voice.stop();
+                    ui.preview.stop();
+                });
                 // SAFETY: our own timer and message loop.
                 unsafe {
                     let _ = KillTimer(Some(hwnd), 1);
@@ -460,7 +527,7 @@ mod app {
                 120,
                 120,
                 640,
-                400,
+                435,
                 None,
                 None,
                 Some(instance.into()),
@@ -562,6 +629,22 @@ mod app {
                 REPLY,
                 [16, 234, 564, 88],
             )?;
+            child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Read response aloud"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                SPEAK,
+                [16, 330, 200, 28],
+            )?;
+            child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Stop voice"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                STOP_VOICE,
+                [228, 330, 130, 28],
+            )?;
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 150, None) == 0 {
                 let error = windows::core::Error::from_thread();
@@ -574,7 +657,10 @@ mod app {
                 let result = GetMessageW(&mut msg, None, 0, 0).0;
                 if result == -1 {
                     let error = windows::core::Error::from_thread();
-                    UI.with_borrow_mut(|ui| ui.preview.stop());
+                    UI.with_borrow_mut(|ui| {
+                        ui.voice.stop();
+                        ui.preview.stop();
+                    });
                     return Err(error);
                 }
                 if result == 0 {
