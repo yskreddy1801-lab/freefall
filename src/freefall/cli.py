@@ -1430,6 +1430,18 @@ def exit_with_app(stdin=None) -> None:
 def cmd_serve(args):
     from .server import serve
 
+    # Consume the launch-only credential before loading providers or spawning
+    # their helpers. Never expose it in arguments, config files or logs.
+    session_token = os.environ.pop("FREEFALL_DESKTOP_SESSION_TOKEN", None)
+    if session_token is not None and (
+        args.host != "127.0.0.1"
+        or os.environ.get("FREEFALL_EXIT_WITH_APP") != "1"
+        or len(session_token) != 64
+        or any(ch not in "0123456789abcdef" for ch in session_token)
+    ):
+        print("error: invalid owned desktop brain launch", file=sys.stderr)
+        return 2
+
     cfg = _config_from_args(args)
     if getattr(args, "runs_dir", None):
         cfg.log_sessions = True
@@ -1461,7 +1473,10 @@ def cmd_serve(args):
         flush=True,
     )
     try:
-        asyncio.run(serve(args.host, args.port, cfg))
+        if session_token is None:
+            asyncio.run(serve(args.host, args.port, cfg))
+        else:
+            asyncio.run(serve(args.host, args.port, cfg, session_token=session_token))
     except OSError as exc:
         # 48 on macOS, 98 on Linux; Windows sockets report WSAEADDRINUSE (10048).
         if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):

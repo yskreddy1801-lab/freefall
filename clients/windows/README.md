@@ -131,3 +131,40 @@ must not be treated as proof that a listening port belongs to our child.
 
 For the independent migration's status and validation entry point, see
 [Windows migration status](../../docs/windows-migration-status.md).
+
+## Desktop session controller (development)
+
+`src/desktop_session.rs` is the owner-thread session lifecycle for the future
+GUI. It requires an explicit capture decision and a caller-verified transport,
+starts without capturing, and refuses requests until a frame is available.
+The controller closes on capture loss, transport failure or Stop; it does not
+enable Background or Drive, open devices, or provide native UI. Run it on a
+dedicated OS backend owner thread, never on the GUI event thread. Session
+peer authentication and desktop wiring are still release blockers.
+
+`src/desktop_worker.rs` provides bounded GUI request and update queues and a
+separate priority stop signal. The factory constructs the session and all OS
+backends on the worker thread; a stalled or disconnected UI closes the
+session rather than silently losing events. The GUI must poll updates and
+collect the worker's terminal result. A stop request is cooperative, not an
+OS-level interrupt of an in-progress capture or network call. No GUI is
+connected yet.
+
+### Owned brain peer verification (development)
+
+`owned_brain.rs` uses Windows BCrypt randomness and the IP Helper TCP owner
+table to check the exact connected IPv4 tuple against the still-live child
+process before sending the launch credential. The brain rejects unauthorized
+WebSocket upgrades. No token is written to the command line, URL or a file.
+Use a trusted direct Python executable (a Windows venv redirector can spawn
+another PID and is intentionally refused). Keep the owner alive until the
+session and worker are closed. A failed check never falls back to an ordinary
+connection. Same-user malware or administrators are outside this boundary;
+this is not an encrypted transport. The legacy CLI and MCP control paths are
+unchanged. GUI wiring and native validation remain outstanding.
+
+`desktop_runtime.rs` is the native desktop factory. It accepts an explicitly
+approved, already resolved capture scope and starts only DryRun mode. The
+worker owns the authenticated sidecar, COM apartment, capture and hooks.
+Stopping or faulting closes the connection and reaps the child before the
+worker exits. No provider, screen or microphone is started by a GUI yet.

@@ -9,6 +9,8 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
+use tungstenite::client::IntoClientRequest;
+use tungstenite::http::header::{AUTHORIZATION, HeaderValue};
 use tungstenite::{Message, WebSocket};
 
 use crate::protocol::SESSION_PATH;
@@ -59,13 +61,49 @@ pub struct WsTransport {
 
 impl WsTransport {
     pub fn connect(url: &str, timeout: Duration) -> Result<Self, String> {
+        Self::connect_inner(url, timeout, None, |_| Ok(()))
+    }
+
+    /// Verify the connected socket before sending any credential or protocol data.
+    /// The verifier must establish ownership of this exact peer, not merely its port.
+    pub fn connect_verified(
+        url: &str,
+        timeout: Duration,
+        token: &str,
+        verify: impl FnOnce(&TcpStream) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("invalid sidecar credential".into());
+        }
+        Self::connect_inner(url, timeout, Some(token), verify)
+    }
+
+    fn connect_inner(
+        url: &str,
+        timeout: Duration,
+        token: Option<&str>,
+        verify: impl FnOnce(&TcpStream) -> Result<(), String>,
+    ) -> Result<Self, String> {
         let addr = loopback_addr(url)?;
         let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("cannot reach the brain: {e}"))?;
         stream.set_nodelay(true).ok();
         stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
         // Bound individual writes too, so a stalled brain cannot block a send indefinitely.
         stream.set_write_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-        let (ws, _resp) = tungstenite::client::client(url, stream).map_err(|e| format!("handshake failed: {e}"))?;
+        verify(&stream)?;
+        let mut request = url.into_client_request().map_err(|_| "invalid brain request")?;
+        if let Some(token) = token {
+            let mut header = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| "invalid credential")?;
+            header.set_sensitive(true);
+            request.headers_mut().insert(AUTHORIZATION, header);
+        }
+        let (ws, _resp) = tungstenite::client::client(request, stream).map_err(|e| {
+            if token.is_some() {
+                "owned brain handshake failed".to_string()
+            } else {
+                format!("handshake failed: {e}")
+            }
+        })?;
         Ok(WsTransport { ws })
     }
 }
@@ -146,6 +184,28 @@ mod tests {
         let timeout = Duration::from_secs(5);
         let client = WsTransport::connect(&format!("ws://{addr}{SESSION_PATH}"), timeout).unwrap();
         assert_eq!(client.ws.get_ref().write_timeout().unwrap(), Some(timeout));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn rejected_peer_receives_no_handshake_or_secret() {
+        use std::io::Read;
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut bytes = [0; 1];
+            assert_eq!(stream.read(&mut bytes).unwrap(), 0);
+        });
+        let result = WsTransport::connect_verified(
+            &format!("ws://{addr}{SESSION_PATH}"),
+            Duration::from_secs(3),
+            &"a".repeat(64),
+            |_| Err("unowned peer".into()),
+        );
+        assert!(matches!(result, Err(e) if e == "unowned peer"));
         server.join().unwrap();
     }
 

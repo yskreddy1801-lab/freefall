@@ -22,9 +22,15 @@
 
 pub mod background;
 pub mod brain_process;
+#[cfg(windows)]
+pub mod desktop_runtime;
+pub mod desktop_session;
+pub mod desktop_worker;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+#[cfg(windows)]
+pub mod owned_brain;
 pub mod uia;
 pub mod winlist;
 
