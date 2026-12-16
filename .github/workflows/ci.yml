@@ -134,6 +134,15 @@ jobs:
           $python = python -c "import sys; print(sys.executable)"
           if ($LASTEXITCODE -ne 0 -or -not $python) { throw 'Python not available' }
           & clients/windows/scripts/test-native-preview.ps1 -Executable clients/target/debug/freefall-native-preview.exe -Python $python
+      - name: Real capture with cloud child (launch-only, no model requests)
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.windows-client-tests.outcome == 'success' }}
+        env:
+          FREEFALL_WINDOWS_E2E: "1"
+        run: |
+          FREEFALL_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          [ -n "$FREEFALL_PYTHON" ] || exit 1
+          export FREEFALL_PYTHON
+          rustup run "$RUST_TOOLCHAIN" cargo test --locked --manifest-path clients/Cargo.toml -p freefall-windows --lib desktop_runtime::tests::cloud_real_capture_launch_only_restarts -- --exact --nocapture --test-threads=1
       - name: Windows end to end on the runner's desktop (fixture app, UI Automation, capture, hooks)
         # Keep this gate independent of the GUI smoke test result.
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.windows-client-tests.outcome == 'success' }}

@@ -415,3 +415,30 @@ authenticated child readiness, stop, restart and close. It never sends
 a task or invokes a real model. The existing simulated request/response
 smoke is unchanged. A new Windows CI step runs this mode. Real-screen
 cloud sharing remains disabled until these gates pass.
+
+### Explicit primary-display cloud preview (experimental)
+
+Run 49743687529 passed 64 Windows library tests, including real Credential
+Manager roundtrip, and native simulated and synthetic cloud consent smoke.
+Five offline capture sessions, lint and security audits passed. At the
+check, four macOS jobs had not started.
+
+The separate --cloud-vault-capture ABSOLUTE_PYTHON VENDOR:MODEL mode uses
+only a scoped vault credential, displays the provider/model/endpoint and
+full-primary-display risk, costs/retention and downstream OpenRouter
+routing disclosure, and requires explicit approval on each start. The
+real WGC capture backend advertises only display 1, verifies the primary
+monitor handle and geometry before and after readback, and fails closed
+on detected changes. Fake input and accessibility, DryRun, stop hooks,
+process MTA retention and the authenticated owned child remain in use.
+Stop/Close cancels the session, but cannot retract data already sent.
+Full-display sharing includes visible secrets; do not use on a sensitive
+desktop. No microphone, live, or acting mode is enabled. No GUI cloud
+capture was performed with live credentials during development.
+
+CI adds a separate two-session real capture launch-only test. Its child
+rejects every typed request before the planner, so the actual runner
+screen stays in local IPC. No model request, screenshot artifact or real
+credential is used. The prior synthetic and offline tests remain. Actual
+vendor requests with real frames and the vault-backed native real-capture
+consent dialog still need controlled user-machine acceptance testing.

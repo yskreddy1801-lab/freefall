@@ -25,6 +25,7 @@ pub struct Preview {
     worker: Option<DesktopWorker>,
     offline: bool,
     cloud: bool,
+    cloud_capture: bool,
     pub phase: Phase,
     pub busy: bool,
     pub status: String,
@@ -37,6 +38,7 @@ impl Default for Preview {
             worker: None,
             offline: false,
             cloud: false,
+            cloud_capture: false,
             phase: Phase::Idle,
             busy: false,
             status: "Start a simulated session.".into(),
@@ -201,10 +203,29 @@ impl Preview {
         Ok(())
     }
 
+    #[cfg(windows)]
+    pub fn start_cloud_capture(
+        &mut self,
+        python: std::path::PathBuf,
+        provider: crate::desktop_provider::PreparedProvider,
+        decision: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_cloud_capture(python, provider, decision)?;
+        self.install(worker, true);
+        self.cloud = true;
+        self.cloud_capture = true;
+        self.status = "Opening approved cloud screen-sharing session.".into();
+        Ok(())
+    }
+
     fn install(&mut self, worker: DesktopWorker, offline: bool) {
         self.worker = Some(worker);
         self.offline = offline;
         self.cloud = false;
+        self.cloud_capture = false;
         self.phase = Phase::Starting;
         self.busy = false;
         self.status = if offline {
@@ -270,7 +291,9 @@ impl Preview {
             }
             if self.phase == Phase::Starting && update.frame_available {
                 self.phase = Phase::Ready;
-                self.status = if self.cloud {
+                self.status = if self.cloud_capture {
+                    "Cloud capture ready. Primary display is shared."
+                } else if self.cloud {
                     "Cloud test ready. Only synthetic images are used."
                 } else if self.offline {
                     "Offline brain ready."
@@ -314,7 +337,7 @@ impl Preview {
                 self.status = "Session closed.".into();
             } else {
                 self.phase = Phase::Faulted;
-                self.status = "Simulation stopped with an error. Start a new session.".into();
+                self.status = "Session stopped with an error. Start a new session.".into();
             }
         }
     }

@@ -1,7 +1,8 @@
-"""Authenticated single-session desktop cloud server, synthetic launch only.
+"""Authenticated single-session desktop cloud server.
 
 No MCP endpoint, no user config, no audio/live, no provider override events.
-Real capture is deliberately not wired to this module.
+The native owner obtains consent for the actual capture source. Launch-only
+CI sessions reject all requests that could invoke an external model.
 """
 
 import argparse
@@ -56,7 +57,7 @@ def session_data(raw):
     }
 
 
-def checked_message(msg):
+def checked_message(msg, *, launch_only=False):
     if isinstance(msg, bytes):
         # Binary media kind 1 is a screen frame; no microphone/voice data.
         if not msg or msg[0] != 1:
@@ -68,6 +69,8 @@ def checked_message(msg):
     if kind not in _ALLOWED or not isinstance(data, dict):
         raise ValueError("desktop cloud event not enabled")
     if kind == "input.text.append":
+        if launch_only:
+            raise ValueError("provider requests disabled in launch-only session")
         text = data.get("text")
         if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 16384:
             raise ValueError("invalid request")
@@ -82,9 +85,10 @@ def checked_message(msg):
 
 
 class DesktopHub(Hub):
-    def __init__(self, cfg, token):
+    def __init__(self, cfg, token, *, launch_only=False):
         super().__init__(cfg, session_token=token)
         self.used = False
+        self.launch_only = launch_only
 
     async def websocket(self, ws):
         if self.used or ws.request.path != "/v1/session":
@@ -95,7 +99,7 @@ class DesktopHub(Hub):
         try:
             await session.create(session_data(await asyncio.wait_for(ws.recv(), 10)))
             async for msg in ws:
-                await session.receive(checked_message(msg))
+                await session.receive(checked_message(msg, launch_only=self.launch_only))
         except ConnectionClosed:
             pass
         except Exception:
@@ -105,7 +109,7 @@ class DesktopHub(Hub):
             await session.close()
 
 
-async def run(port, token, spec, endpoint):
+async def run(port, token, spec, endpoint, *, launch_only=False):
     logger = logging.getLogger("freefall.desktop.cloud")
     logger.setLevel(logging.WARNING)
     logger.propagate = False
@@ -114,7 +118,7 @@ async def run(port, token, spec, endpoint):
         if resolve(spec).endpoint != endpoint:
             raise ValueError("approved endpoint changed")
         cfg = prepare(spec, directory)
-        hub = DesktopHub(cfg, token)
+        hub = DesktopHub(cfg, token, launch_only=launch_only)
         async with serve(
             hub.websocket,
             "127.0.0.1",
@@ -132,11 +136,12 @@ def main():
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--provider", required=True)
     parser.add_argument("--endpoint", required=True)
+    parser.add_argument("--launch-only", action="store_true")
     args = parser.parse_args()
     token = os.environ.pop("FREEFALL_DESKTOP_SESSION_TOKEN", "")
     if not 1 <= args.port <= 65535 or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
         return 2
-    asyncio.run(run(args.port, token, args.provider, args.endpoint))
+    asyncio.run(run(args.port, token, args.provider, args.endpoint, launch_only=args.launch_only))
     return 0
 
 

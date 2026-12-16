@@ -165,8 +165,31 @@ pub fn start_cloud_synthetic(
     provider: crate::desktop_provider::PreparedProvider,
     decision: CaptureDecision,
 ) -> Result<DesktopWorker, String> {
+    start_cloud(python, provider, decision, false, false)
+}
+
+/// Explicitly approved real-primary-display mode; still DryRun with fake
+/// input and accessibility. The native caller must disclose the full screen.
+pub fn start_cloud_capture(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    decision: CaptureDecision,
+) -> Result<DesktopWorker, String> {
+    start_cloud(python, provider, decision, true, false)
+}
+
+fn start_cloud(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    decision: CaptureDecision,
+    capture: bool,
+    launch_only: bool,
+) -> Result<DesktopWorker, String> {
     if decision != CaptureDecision::Approved {
         return Err("cloud sharing was not approved".into());
+    }
+    if !python.is_absolute() || !python.is_file() {
+        return Err("select a trusted absolute Python executable".into());
     }
     DesktopWorker::spawn_scoped(move |stop| {
         let cancelled = || stop.load(Ordering::Acquire);
@@ -176,21 +199,32 @@ pub fn start_cloud_synthetic(
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         drop(listener);
-        let owner = OwnedBrain::spawn_cloud(&python, port, &provider)?;
+        let owner = OwnedBrain::spawn_cloud(&python, port, &provider, launch_only)?;
         let transport = owner.into_transport(STARTUP_BUDGET, cancelled)?;
         if cancelled() {
             return Err("desktop startup cancelled".into());
         }
-        let (backends, _) = fakes::backends(None);
+        let apartment = if capture { Some(Apartment::enter()?) } else { None };
+        let (mut backends, _) = fakes::backends(None);
+        let monitor: freefall_client_core::session::UserMonitor = if capture {
+            backends.capture = Box::new(win::capture::WinCapture::primary_only()?);
+            let monitor = win::monitor::Monitor::start()?;
+            Box::new(move || monitor.drain())
+        } else {
+            Box::new(Vec::new)
+        };
+        if cancelled() {
+            return Err("desktop startup cancelled".into());
+        }
         let session = DesktopSession::start(
             transport,
             backends,
             Mode::DryRun,
             CaptureScope::FullScreen { display: 1 },
             decision,
-            Box::new(Vec::new),
+            monitor,
         )?;
-        Ok((session, ()))
+        Ok((session, apartment))
     })
 }
 
@@ -228,10 +262,12 @@ mod tests {
             )
             .is_err()
         );
-        let mut worker = start_cloud_synthetic(
+        let mut worker = start_cloud(
             PathBuf::from(python),
             PreparedProvider::test_selection(),
             CaptureDecision::Approved,
+            false,
+            true,
         )
         .unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
@@ -253,6 +289,55 @@ mod tests {
             }
             assert!(std::time::Instant::now() < deadline, "cloud stop timeout");
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn cloud_real_capture_launch_only_restarts() {
+        if std::env::var("FREEFALL_WINDOWS_E2E").as_deref() != Ok("1") {
+            return;
+        }
+        let python = PathBuf::from(std::env::var("FREEFALL_PYTHON").expect("CI Python path"));
+        use crate::desktop_provider::PreparedProvider;
+        assert!(
+            start_cloud_capture(
+                python.clone(),
+                PreparedProvider::test_selection(),
+                CaptureDecision::Denied,
+            )
+            .is_err()
+        );
+        for round in 1..=2 {
+            // The child rejects all text requests, regardless of what the
+            // client sends. The real screen stays inside local IPC.
+            let mut worker = start_cloud(
+                python.clone(),
+                PreparedProvider::test_selection(),
+                CaptureDecision::Approved,
+                true,
+                true,
+            )
+            .unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(35);
+            loop {
+                let update = worker.try_update().expect("authenticated real capture child");
+                if update.is_some_and(|u| u.frame_available) {
+                    break;
+                }
+                assert!(worker.try_finish().is_none(), "cloud capture worker closed before first frame");
+                assert!(std::time::Instant::now() < deadline, "cloud capture startup timeout");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            worker.request_stop();
+            loop {
+                if let Some(result) = worker.try_finish() {
+                    result.unwrap();
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline, "cloud capture stop timeout");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            eprintln!("cloud real capture: local launch-only session {round} closed");
         }
     }
 

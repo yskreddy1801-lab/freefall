@@ -258,6 +258,7 @@ pub struct WinCapture {
     d3d: D3d,
     jpeg: Jpeg,
     monitors: Vec<Monitor>,
+    primary_only: bool,
     /// Private mode: the bound app instance. None: full screen only.
     target: Option<TargetBinding>,
 }
@@ -282,8 +283,35 @@ impl WinCapture {
             jpeg,
             monitors,
             streams: HashMap::new(),
+            primary_only: false,
             target,
         })
+    }
+
+    /// Cloud sessions advertise and capture only the primary monitor.
+    /// A display change must close the session rather than retarget it.
+    pub(crate) fn primary_only() -> Result<Self, String> {
+        let mut capture = Self::new(None)?;
+        capture.monitors.truncate(1);
+        capture.primary_only = true;
+        Ok(capture)
+    }
+
+    fn check_primary(&self, display: u32, plan: &CapturePlan) -> Result<(), String> {
+        if !self.primary_only {
+            return Ok(());
+        }
+        let current = monitors();
+        let approved = &self.monitors[0];
+        if display != 1
+            || plan.keep.is_some()
+            || current
+                .first()
+                .is_none_or(|m| m.handle != approved.handle || m.rect != approved.rect)
+        {
+            return Err("capture: approved primary display changed; restart with fresh consent".into());
+        }
+        Ok(())
     }
 
     fn interop() -> Result<IGraphicsCaptureItemInterop, String> {
@@ -364,14 +392,19 @@ impl Capture for WinCapture {
     }
 
     fn windows(&self) -> Vec<WindowInfo> {
+        if self.primary_only {
+            return Vec::new();
+        }
         probe::windows().into_iter().map(|(_, w)| w).collect()
     }
 
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
+        self.check_primary(display, plan)?;
         let Some(keep) = &plan.keep else {
             // Full screen: the monitor, cropped to the plan's region.
             let (img, rect) = self.monitor_stream(display)?;
             let img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            self.check_primary(display, plan)?;
             return self.encode(img, None);
         };
         // Private mode: only the bound instance's own windows, each from its

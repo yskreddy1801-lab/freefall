@@ -108,6 +108,7 @@ impl BrainProcess {
         port: u16,
         token: &str,
         provider: &crate::desktop_provider::PreparedProvider,
+        launch_only: bool,
     ) -> io::Result<Self> {
         if !python.is_absolute() || !python.is_file() || port == 0 {
             return Err(io::Error::new(
@@ -129,6 +130,9 @@ impl BrainProcess {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if launch_only {
+            command.arg("--launch-only");
+        }
         Ok(Self {
             child: command.spawn()?,
         })

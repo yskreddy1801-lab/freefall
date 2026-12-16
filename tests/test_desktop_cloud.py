@@ -108,3 +108,11 @@ def test_audio_and_client_state_restricted():
         checked_message(b"\x02audio")
     msg = checked_message(json.dumps({"type": "client.state", "data": {"drive_consent": True, "secret": "test"}}))
     assert json.loads(msg)["data"] == {"held": []}
+
+
+def test_launch_only_rejects_model_requests():
+    msg = json.dumps({"type": "input.text.append", "data": {"text": "test request"}})
+    with pytest.raises(ValueError, match="provider requests disabled"):
+        checked_message(msg, launch_only=True)
+    assert json.loads(checked_message(msg))["data"] == {"text": "test request"}
+    assert checked_message(b"\x01test", launch_only=True) == b"\x01test"

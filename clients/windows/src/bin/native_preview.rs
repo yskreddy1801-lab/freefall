@@ -1,4 +1,4 @@
-//! Native Win32 preview. Real primary-display capture is an explicit local-only test mode.
+//! Native Win32 preview. Real cloud capture requires separate explicit approval.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(not(windows))]
@@ -26,10 +26,17 @@ fn main() {
             spec.to_str().map(str::to_owned),
             true,
         ),
+        [flag, path, spec] if flag == "--cloud-vault-capture" && spec.to_str().is_some() => (
+            Some(std::path::PathBuf::from(path)),
+            true,
+            spec.to_str().map(str::to_owned),
+            true,
+        ),
         _ => {
             eprintln!("usage: freefall-native-preview [--offline-brain|--offline-capture ABSOLUTE_PYTHON]");
             eprintln!("       freefall-native-preview --cloud-synthetic ABSOLUTE_PYTHON VENDOR:MODEL");
             eprintln!("       freefall-native-preview --cloud-vault-synthetic ABSOLUTE_PYTHON VENDOR:MODEL");
+            eprintln!("       freefall-native-preview --cloud-vault-capture ABSOLUTE_PYTHON VENDOR:MODEL");
             std::process::exit(2);
         }
     };
@@ -171,10 +178,12 @@ mod app {
                 };
                 let cloud_text: Vec<u16>;
                 let disclosure = if let Some(provider) = &prepared {
-                    cloud_text = format!(
-                        "{} Only synthetic fixture images and your typed requests are sent. No actual screen or microphone is captured. Provider charges and retention may apply. Start?",
-                        provider.disclosure()
-                    )
+                    let scope = if capture {
+                        "Share the ENTIRE PRIMARY DISPLAY, including any visible sensitive data, with this provider when you submit a request. OpenRouter may route data to its downstream model provider. No microphone or real input actions. Windows shows a capture border. Stop or Close ends the session; Esc twice is also supported except when elevated windows prevent the shortcut. Provider charges and retention apply. Previously sent data cannot be recalled. Start sharing?"
+                    } else {
+                        "Only synthetic fixture images and your typed requests are sent. No actual screen or microphone is captured. Provider charges and retention may apply. Start?"
+                    };
+                    cloud_text = format!("{} {scope}", provider.disclosure())
                     .encode_utf16()
                     .chain(Some(0))
                     .collect();
@@ -197,7 +206,11 @@ mod app {
                     MessageBoxW(
                         Some(hwnd),
                         disclosure,
-                        w!("Freefall simulation"),
+                        if capture && cloud.is_some() {
+                            w!("Freefall cloud screen sharing")
+                        } else {
+                            w!("Freefall simulation")
+                        },
                         MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
                     ) == IDYES
                 };
@@ -210,6 +223,11 @@ mod app {
                     return;
                 }
                 UI.with_borrow_mut(|ui| match (python, prepared) {
+                    (Some(path), Some(provider)) if capture && vault => {
+                        ui.preview
+                            .start_cloud_capture(path, provider, CaptureDecision::Approved)
+                    }
+                    (Some(_), Some(_)) if capture => Err("real cloud capture requires Windows vault mode".into()),
                     (Some(path), Some(provider)) => {
                         ui.preview
                             .start_cloud_synthetic(path, provider, CaptureDecision::Approved)
@@ -348,7 +366,11 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                w!("Freefall — native simulation"),
+                if capture && cloud_mode {
+                    w!("Freefall — cloud screen sharing")
+                } else {
+                    w!("Freefall — native simulation")
+                },
                 WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                 120,
                 120,
@@ -362,7 +384,9 @@ mod app {
             child(
                 hwnd,
                 w!("STATIC"),
-                if cloud_mode {
+                if cloud_mode && capture {
+                    w!("CLOUD SCREEN SHARING — entire primary display; Stop to end")
+                } else if cloud_mode {
                     w!("CLOUD TEST — typed requests and synthetic images only")
                 } else if capture {
                     w!("REAL PRIMARY DISPLAY — local offline brain only; Stop to end sharing")
