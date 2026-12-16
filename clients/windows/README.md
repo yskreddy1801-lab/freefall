@@ -286,3 +286,30 @@ explicitly on their own thread; the existing CLI initialization is unchanged.
 Stage markers in the opt-in E2E identify startup, first frame, task, and
 teardown without printing images, request contents or credentials. These
 are candidate fixes, not proof that the native crash is resolved.
+
+### Process-wide MTA lifetime
+
+Run 49733428047 completed the first real-capture session, including its
+request and shutdown, then crashed during initialization of capture on the
+second worker. This matches the documented stale WinRT class-factory failure
+pattern when the last MTA thread uninitializes COM (Microsoft: [cached
+factories](https://devblogs.microsoft.com/oldnewthing/20211105-00/?p=105878),
+[CoIncrementMTAUsage](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coincrementmtausage)).
+It is a strong hypothesis, not a crash-dump-confirmed diagnosis.
+
+The desktop runtime now retains exactly one process-lifetime MTA usage
+reference via OnceLock and CoIncrementMTAUsage, before invoking any WGC
+factory. Each session still balances RoInitialize/RoUninitialize on its
+worker, closes the capture sessions and pools, and drops all D3D, WIC,
+frame buffers, hooks, transport and child process. No capture resources
+are held by the MTA reference and no screen sharing is kept active between
+sessions. The single usage reference is intentionally retained until
+process termination because static projection caches can outlive sessions.
+This executable lifetime choice is not suitable for a dynamically unloaded
+library without additional lifetime management. No new dependencies.
+
+The opt-in Windows integration test now requires five complete independent
+sessions. Stage-only WGC support, monitor, D3D, WinRT and WIC initialization
+logs will pinpoint any remaining native failure. No screenshot or secret
+is logged. Existing standalone capture, UIA, hooks and simulated GUI tests
+remain mandatory. External provider and acting-mode integration stay gated.

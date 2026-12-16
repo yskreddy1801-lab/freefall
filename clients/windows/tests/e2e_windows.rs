@@ -450,7 +450,7 @@ fn owned_offline_capture_starts_and_stops_on_worker_thread() {
     assert!(!preview.is_open());
     // Repeated worker-thread COM and capture teardown, with a real owned
     // authenticated brain. Fake input/AX and offline model only.
-    for round in 1..=2 {
+    for round in 1..=5 {
         eprintln!("offline capture e2e: starting session {round}");
         preview
             .start_offline_capture(python.clone(), CaptureDecision::Approved)
@@ -484,5 +484,5 @@ fn owned_offline_capture_starts_and_stops_on_worker_thread() {
         assert_eq!(preview.phase, Phase::Idle, "{}", preview.status);
         eprintln!("offline capture e2e: session {round} closed");
     }
-    eprintln!("owned offline capture: two sessions completed and stopped");
+    eprintln!("owned offline capture: five sessions completed and stopped");
 }

@@ -4,12 +4,14 @@
 //! provider, and collect user approval before calling this function.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use freefall_client_core::fakes;
 use freefall_client_core::privacy::CaptureScope;
 use freefall_client_core::protocol::Mode;
+use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 
 use crate::desktop_session::{CaptureDecision, DesktopSession};
@@ -29,6 +31,26 @@ pub struct DesktopLaunch {
     pub scope: CaptureScope,
 }
 
+// Windows Runtime projections cache class factories across sessions. The
+// last MTA thread leaving COM can unload the DLL behind a cached factory.
+// Keep one MTA usage reference for this executable's process lifetime, not
+// one per session. The OS reclaims it at process exit. Do not decrement it
+// between sessions, while static factory caches can still be used.
+// https://devblogs.microsoft.com/oldnewthing/20211105-00/?p=105878
+static PROCESS_MTA: OnceLock<Result<(), String>> = OnceLock::new();
+
+fn retain_process_mta() -> Result<(), String> {
+    PROCESS_MTA
+        .get_or_init(|| {
+            // SAFETY: called after successful RoInitialize, outside DLL
+            // initialization or process shutdown. Only one increment.
+            unsafe { CoIncrementMTAUsage() }
+                .map(|_process_lifetime_cookie| ())
+                .map_err(|e| format!("process MTA: {e}"))
+        })
+        .clone()
+}
+
 struct Apartment;
 
 impl Apartment {
@@ -36,7 +58,10 @@ impl Apartment {
         // SAFETY: initialize the Windows Runtime (and COM) on the worker,
         // before constructing any WGC, D3D or WIC object. Balanced in Drop.
         unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| format!("WinRT: {e}"))?;
-        Ok(Self)
+        let apartment = Self;
+        // Keep the RAII guard live on the error path as well.
+        retain_process_mta()?;
+        Ok(apartment)
     }
 }
 
@@ -110,7 +135,7 @@ pub(crate) fn start_offline_capture(python: PathBuf, decision: CaptureDecision) 
         }
         trace_capture("initializing WinRT");
         let apartment = Apartment::enter()?;
-        trace_capture("initializing capture");
+        trace_capture("process MTA retained; initializing capture");
         let (mut backends, _) = fakes::backends(None);
         backends.capture = Box::new(win::capture::WinCapture::new(None)?);
         trace_capture("installing stop hooks");

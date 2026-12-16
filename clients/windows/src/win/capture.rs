@@ -40,6 +40,12 @@ use crate::winlist;
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(2);
 
+fn trace(stage: &str) {
+    if std::env::var("FREEFALL_WINDOWS_E2E").as_deref() == Ok("1") {
+        eprintln!("capture native: {stage}");
+    }
+}
+
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
     move |e| format!("capture: {what}: {e}")
 }
@@ -52,6 +58,7 @@ struct D3d {
 
 impl D3d {
     fn new() -> Result<D3d, String> {
+        trace("creating D3D11 device");
         let mut device: Option<ID3D11Device> = None;
         let mut context: Option<ID3D11DeviceContext> = None;
         // SAFETY: out pointers are valid for the call.
@@ -74,14 +81,17 @@ impl D3d {
         // The frame pools are free-threaded: Windows uses this device from its
         // capture thread while ours copies and maps on the immediate context.
         // The immediate context is not thread-safe on its own.
+        trace("enabling D3D11 multithread protection");
         let guard: ID3D11Multithread = context.cast().map_err(err("D3D11 multithread"))?;
         // SAFETY: a valid context; the call only sets a flag.
         let _ = unsafe { guard.SetMultithreadProtected(true) };
+        trace("querying DXGI and creating WinRT device");
         let dxgi: IDXGIDevice = device.cast().map_err(err("DXGI device"))?;
         // SAFETY: a valid DXGI device.
         let winrt: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
             .and_then(|i| i.cast())
             .map_err(err("WinRT device"))?;
+        trace("D3D11 and WinRT device ready");
         Ok(D3d { device, context, winrt })
     }
 
@@ -254,16 +264,22 @@ pub struct WinCapture {
 
 impl WinCapture {
     pub fn new(target: Option<TargetBinding>) -> Result<WinCapture, String> {
+        trace("checking GraphicsCaptureSession support");
         if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
             return Err("capture: Windows.Graphics.Capture is not supported here (Windows 10 1903 or later)".into());
         }
+        trace("enumerating monitors");
         let monitors = monitors();
         if monitors.is_empty() {
             return Err("capture: no monitor".into());
         }
+        let d3d = D3d::new()?;
+        trace("creating WIC encoder factory");
+        let jpeg = Jpeg::new()?;
+        trace("capture backend ready");
         Ok(WinCapture {
-            d3d: D3d::new()?,
-            jpeg: Jpeg::new()?,
+            d3d,
+            jpeg,
             monitors,
             streams: HashMap::new(),
             target,
