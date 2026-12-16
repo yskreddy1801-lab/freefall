@@ -112,6 +112,7 @@ jobs:
         if: runner.os != 'Windows'
         run: make ci-rust
       - name: Clippy and client tests (Windows)
+        id: windows-client-tests
         if: runner.os == 'Windows'
         run: |
           python -m pip install --disable-pip-version-check -e ".[dev]"
@@ -127,20 +128,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & clients/windows/scripts/test-native-preview.ps1 -Executable clients/target/debug/freefall-native-preview.exe
       - name: Windows end to end on the runner's desktop (fixture app, UI Automation, capture, hooks)
-        if: runner.os == 'Windows'
+        # Keep this gate independent of the GUI smoke test result.
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.windows-client-tests.outcome == 'success' }}
         env:
           FREEFALL_WINDOWS_E2E: "1"
         # One process per test, as the client runs: win::init and win::backends
         # once per process (src/lib.rs). Building them a second time in one
         # process is not supported yet.
         run: |
+          # Step-local environment: ensure the real Python fixture test
+          # cannot silently skip due to the previous step's export ending.
+          FREEFALL_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          [ -n "$FREEFALL_PYTHON" ] || exit 1
+          export FREEFALL_PYTHON
           e2e() { rustup run "$RUST_TOOLCHAIN" cargo test --locked --manifest-path clients/Cargo.toml -p freefall-windows --test e2e_windows -- "$@"; }
           tests=$(e2e --list --format terse | sed -n 's/: test$//p')
           [ -n "$tests" ] || { echo "no e2e tests listed"; exit 1; }
+          status=0
           for t in $tests; do
             echo "== $t"
-            e2e --exact "$t" --test-threads=1 --nocapture
+            if ! e2e --exact "$t" --test-threads=1 --nocapture; then
+              status=1
+            fi
           done
+          exit "$status"
 
   # The Linux client's real backends against a virtual display, and the
   # AppImage build (never uploaded). Linux only, so no make target.
