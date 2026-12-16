@@ -35,6 +35,8 @@ pub mod hooks;
 pub mod keys;
 #[cfg(windows)]
 pub mod owned_brain;
+#[cfg(windows)]
+pub mod private_apps;
 pub mod uia;
 pub mod winlist;
 

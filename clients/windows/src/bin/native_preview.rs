@@ -10,10 +10,13 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let private = args.first().is_some_and(|arg| arg == "--offline-private");
     let (python, capture, cloud, vault) = match args.as_slice() {
         [] => (None, false, None, false),
         [flag, path] if flag == "--offline-brain" => (Some(std::path::PathBuf::from(path)), false, None, false),
-        [flag, path] if flag == "--offline-capture" => (Some(std::path::PathBuf::from(path)), true, None, false),
+        [flag, path] if flag == "--offline-capture" || flag == "--offline-private" => {
+            (Some(std::path::PathBuf::from(path)), true, None, false)
+        }
         [flag, path, spec] if flag == "--cloud-synthetic" && spec.to_str().is_some() => (
             Some(std::path::PathBuf::from(path)),
             false,
@@ -34,13 +37,14 @@ fn main() {
         ),
         _ => {
             eprintln!("usage: freefall-native-preview [--offline-brain|--offline-capture ABSOLUTE_PYTHON]");
+            eprintln!("       freefall-native-preview --offline-private ABSOLUTE_PYTHON");
             eprintln!("       freefall-native-preview --cloud-synthetic ABSOLUTE_PYTHON VENDOR:MODEL");
             eprintln!("       freefall-native-preview --cloud-vault-synthetic ABSOLUTE_PYTHON VENDOR:MODEL");
             eprintln!("       freefall-native-preview --cloud-vault-capture ABSOLUTE_PYTHON VENDOR:MODEL");
             std::process::exit(2);
         }
     };
-    if let Err(error) = app::run(python, capture, cloud, vault) {
+    if let Err(error) = app::run(python, capture, cloud, vault, private) {
         eprintln!("native preview: {error}");
         std::process::exit(1);
     }
@@ -54,16 +58,17 @@ mod app {
     use freefall_windows::desktop_preview::{Phase, Preview};
     use freefall_windows::desktop_provider::PreparedProvider;
     use freefall_windows::desktop_session::CaptureDecision;
+    use freefall_windows::private_apps::{self, PrivateApp};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
     use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL,
+        BN_CLICKED, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CBS_DROPDOWNLIST, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL,
         ES_MULTILINE, ES_READONLY, GetDlgItem, GetMessageW, GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW,
         IDYES, IsDialogMessageW, KillTimer, LoadCursorW, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW,
-        PostQuitMessage, RegisterClassW, SW_SHOW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage,
+        PostQuitMessage, RegisterClassW, SW_SHOW, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage,
         WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION,
         WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
     };
@@ -75,6 +80,7 @@ mod app {
     const SEND: i32 = 104;
     const STATUS: i32 = 105;
     const REPLY: i32 = 106;
+    const APP_PICKER: i32 = 107;
 
     #[derive(Default)]
     struct Ui {
@@ -85,6 +91,8 @@ mod app {
         cloud: Option<String>,
         vault: bool,
         prompting: bool,
+        private: bool,
+        apps: Vec<PrivateApp>,
     }
 
     thread_local! {
@@ -140,11 +148,24 @@ mod app {
             )
         });
         enable(hwnd, START, start);
+        enable(hwnd, APP_PICKER, start);
         enable(hwnd, STOP, stop);
         enable(hwnd, SEND, send);
         enable(hwnd, REQUEST, send);
         set_text(hwnd, STATUS, &status);
         set_text(hwnd, REPLY, &reply);
+    }
+
+    fn selected_app(hwnd: HWND) -> Result<PrivateApp, String> {
+        // SAFETY: the owned dropdown and synchronous index query; no pointer payload.
+        let index = unsafe {
+            let picker = GetDlgItem(Some(hwnd), APP_PICKER).map_err(|_| "application picker unavailable")?;
+            SendMessageW(picker, CB_GETCURSEL, None, None).0
+        };
+        if index < 0 {
+            return Err("select an application first".into());
+        }
+        UI.with_borrow(|ui| ui.apps.get(index as usize).cloned().ok_or("invalid application selection".into()))
     }
 
     fn command(hwnd: HWND, id: i32) {
@@ -155,10 +176,21 @@ mod app {
                         return None;
                     }
                     ui.prompting = true;
-                    Some((ui.offline_python.clone(), ui.capture, ui.cloud.clone(), ui.vault))
+                    Some((ui.offline_python.clone(), ui.capture, ui.cloud.clone(), ui.vault, ui.private))
                 });
-                let Some((python, capture, cloud, vault)) = selection else {
+                let Some((python, capture, cloud, vault, private)) = selection else {
                     return;
+                };
+                let app = match private.then(|| selected_app(hwnd)).transpose() {
+                    Ok(app) => app,
+                    Err(error) => {
+                        UI.with_borrow_mut(|ui| {
+                            ui.prompting = false;
+                            ui.preview.status = error;
+                        });
+                        render(hwnd);
+                        return;
+                    }
                 };
                 let prepare = if vault {
                     PreparedProvider::from_windows_vault
@@ -177,16 +209,19 @@ mod app {
                     }
                 };
                 let cloud_text: Vec<u16>;
-                let disclosure = if let Some(provider) = &prepared {
+                let disclosure = if let Some(app) = &app {
+                    cloud_text = app.disclosure().encode_utf16().chain(Some(0)).collect();
+                    PCWSTR(cloud_text.as_ptr())
+                } else if let Some(provider) = &prepared {
                     let scope = if capture {
                         "Share the ENTIRE PRIMARY DISPLAY, including any visible sensitive data, with this provider when you submit a request. OpenRouter may route data to its downstream model provider. No microphone or real input actions. Windows shows a capture border. Stop or Close ends the session; Esc twice is also supported except when elevated windows prevent the shortcut. Provider charges and retention apply. Previously sent data cannot be recalled. Start sharing?"
                     } else {
                         "Only synthetic fixture images and your typed requests are sent. No actual screen or microphone is captured. Provider charges and retention may apply. Start?"
                     };
                     cloud_text = format!("{} {scope}", provider.disclosure())
-                    .encode_utf16()
-                    .chain(Some(0))
-                    .collect();
+                        .encode_utf16()
+                        .chain(Some(0))
+                        .collect();
                     PCWSTR(cloud_text.as_ptr())
                 } else if capture {
                     w!(
@@ -206,7 +241,9 @@ mod app {
                     MessageBoxW(
                         Some(hwnd),
                         disclosure,
-                        if capture && cloud.is_some() {
+                        if private {
+                            w!("Freefall private application sharing")
+                        } else if capture && cloud.is_some() {
                             w!("Freefall cloud screen sharing")
                         } else {
                             w!("Freefall simulation")
@@ -222,7 +259,14 @@ mod app {
                     render(hwnd);
                     return;
                 }
-                UI.with_borrow_mut(|ui| match (python, prepared) {
+                UI.with_borrow_mut(|ui| {
+                    if let Some(app) = app {
+                        return match python {
+                            Some(path) => ui.preview.start_offline_private(path, app, CaptureDecision::Approved),
+                            None => Err("trusted Python executable required".into()),
+                        };
+                    }
+                    match (python, prepared) {
                     (Some(path), Some(provider)) if capture && vault => {
                         ui.preview
                             .start_cloud_capture(path, provider, CaptureDecision::Approved)
@@ -236,6 +280,7 @@ mod app {
                     (Some(path), None) => ui.preview.start_offline(path, true),
                     (None, None) => ui.preview.start(true),
                     (None, Some(_)) => Err("trusted Python executable required".into()),
+                    }
                 })
             }
             STOP => {
@@ -334,6 +379,7 @@ mod app {
         capture: bool,
         cloud: Option<String>,
         vault: bool,
+        private: bool,
     ) -> windows::core::Result<()> {
         let offline = python.is_some();
         let cloud_mode = cloud.is_some();
@@ -342,6 +388,7 @@ mod app {
             ui.capture = capture;
             ui.cloud = cloud;
             ui.vault = vault;
+            ui.private = private;
         });
         if capture {
             // SAFETY: before creating any window, align capture coordinates
@@ -366,7 +413,9 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                if capture && cloud_mode {
+                if private {
+                    w!("Freefall — private application sharing")
+                } else if capture && cloud_mode {
                     w!("Freefall — cloud screen sharing")
                 } else {
                     w!("Freefall — native simulation")
@@ -384,7 +433,9 @@ mod app {
             child(
                 hwnd,
                 w!("STATIC"),
-                if cloud_mode && capture {
+                if private {
+                    w!("PRIVATE — selected application only; local offline brain")
+                } else if cloud_mode && capture {
                     w!("CLOUD SCREEN SHARING — entire primary display; Stop to end")
                 } else if cloud_mode {
                     w!("CLOUD TEST — typed requests and synthetic images only")
@@ -400,6 +451,37 @@ mod app {
                 [16, 16, 580, 24],
             )?;
             child(hwnd, w!("STATIC"), w!(""), 0, STATUS, [16, 48, 580, 36])?;
+            if private {
+                let picker = child(
+                    hwnd,
+                    w!("COMBOBOX"),
+                    w!(""),
+                    WS_TABSTOP.0 | CBS_DROPDOWNLIST as u32,
+                    APP_PICKER,
+                    [340, 88, 244, 180],
+                )?;
+                let mut added = Vec::new();
+                for app in private_apps::snapshot() {
+                    let label: Vec<u16> = app.label().encode_utf16().chain(Some(0)).collect();
+                    let index = SendMessageW(picker, CB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize))).0;
+                    if index != added.len() as isize {
+                        // A failed insertion or unexpected order cannot be
+                        // mapped safely to a process. Fail the picker closed.
+                        added.clear();
+                        break;
+                    }
+                    added.push(app);
+                }
+                UI.with_borrow_mut(|ui| {
+                    ui.apps = added;
+                    ui.preview.status = if ui.apps.is_empty() {
+                        "No selectable app. Reopen after starting an application."
+                    } else {
+                        "Select a running application, then Start."
+                    }
+                    .into();
+                });
+            }
             child(
                 hwnd,
                 w!("BUTTON"),

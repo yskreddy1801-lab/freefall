@@ -442,3 +442,24 @@ screen stays in local IPC. No model request, screenshot artifact or real
 credential is used. The prior synthetic and offline tests remain. Actual
 vendor requests with real frames and the vault-backed native real-capture
 consent dialog still need controlled user-machine acceptance testing.
+
+### Local private application picker
+
+CI 49745100549 Windows job passed 65 library tests, native cloud consent,
+two explicitly launch-only real cloud capture sessions and five offline
+real capture sessions. Three reported Rust formatting hunks applied.
+
+--offline-private ABSOLUTE_PYTHON adds a native dropdown of visible
+application process instances, snapshot at window creation. No selection
+by default; executable basename/PID in list, full executable path and
+scope in consent. Reopen the picker to refresh the snapshot. It never
+re-resolves by application name after approval. Checks creation time
+and visibility again before launch and before WGC construction. Capture
+uses only bound application windows (cropped to primary display), real
+process probe and existing per-window WGC composition; fake AX/input,
+local fixed offline brain only. A missing/changed target closes rather
+than capturing another process or the full desktop. No window titles or
+full paths are transmitted to the brain. A regression test selects the
+actual fixture, denies then approves, checks first frame, kills the
+fixture and verifies fault/old-binding rejection. GUI dropdown smoke and
+private cloud protocol/consent remain later gates. No new dependencies.

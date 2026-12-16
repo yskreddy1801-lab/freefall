@@ -486,3 +486,39 @@ fn owned_offline_capture_starts_and_stops_on_worker_thread() {
     }
     eprintln!("owned offline capture: five sessions completed and stopped");
 }
+
+#[test]
+fn owned_private_picker_stops_when_selected_process_exits() {
+    if !enabled() {
+        return;
+    }
+    use freefall_windows::desktop_preview::{Phase, Preview};
+    use freefall_windows::desktop_session::CaptureDecision;
+
+    let python = PathBuf::from(std::env::var("FREEFALL_PYTHON").expect("CI must configure Python"));
+    let target = fixture();
+    let app = freefall_windows::private_apps::snapshot()
+        .into_iter()
+        .find(|app| app.pid() == target.pid)
+        .expect("fixture in native picker snapshot");
+    let mut preview = Preview::default();
+    assert!(preview.start_offline_private(python.clone(), app.clone(), CaptureDecision::Denied).is_err());
+    assert!(!preview.is_open());
+    preview.start_offline_private(python.clone(), app.clone(), CaptureDecision::Approved).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(35);
+    while preview.phase == Phase::Starting {
+        preview.poll();
+        assert!(Instant::now() < deadline, "private startup: {}", preview.status);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(preview.phase, Phase::Ready, "{}", preview.status);
+    drop(target);
+    while preview.is_open() {
+        preview.poll();
+        assert!(Instant::now() < deadline, "private session did not stop on app exit");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(preview.phase, Phase::Faulted);
+    assert!(preview.start_offline_private(python, app, CaptureDecision::Approved).is_err());
+    eprintln!("private picker: approved fixture captured; target exit stopped session; stale binding rejected");
+}

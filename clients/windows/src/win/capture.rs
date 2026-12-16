@@ -400,6 +400,9 @@ impl Capture for WinCapture {
 
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         self.check_primary(display, plan)?;
+        if self.target.is_some() && plan.keep.is_none() {
+            return Err("capture: Private mode cannot fall back to full display".into());
+        }
         let Some(keep) = &plan.keep else {
             // Full screen: the monitor, cropped to the plan's region.
             let (img, rect) = self.monitor_stream(display)?;

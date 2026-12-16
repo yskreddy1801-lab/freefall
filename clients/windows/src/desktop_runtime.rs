@@ -112,6 +112,25 @@ pub fn start(launch: DesktopLaunch, decision: CaptureDecision) -> Result<Desktop
 /// Real input, accessibility actions and external model access are excluded
 /// by construction: only the capture backend is replaced.
 pub(crate) fn start_offline_capture(python: PathBuf, decision: CaptureDecision) -> Result<DesktopWorker, String> {
+    start_offline_scope(python, CaptureScope::FullScreen { display: 1 }, decision)
+}
+
+pub(crate) fn start_offline_private(
+    python: PathBuf,
+    app: crate::private_apps::PrivateApp,
+    decision: CaptureDecision,
+) -> Result<DesktopWorker, String> {
+    if decision != CaptureDecision::Approved {
+        return Err("private sharing was not approved".into());
+    }
+    start_offline_scope(python, app.scope()?, decision)
+}
+
+fn start_offline_scope(
+    python: PathBuf,
+    scope: CaptureScope,
+    decision: CaptureDecision,
+) -> Result<DesktopWorker, String> {
     if decision != CaptureDecision::Approved {
         return Err("screen sharing was not approved".into());
     }
@@ -137,7 +156,13 @@ pub(crate) fn start_offline_capture(python: PathBuf, decision: CaptureDecision) 
         let apartment = Apartment::enter()?;
         trace_capture("process MTA retained; initializing capture");
         let (mut backends, _) = fakes::backends(None);
-        backends.capture = Box::new(win::capture::WinCapture::new(None)?);
+        if let Some(binding) = scope.binding() {
+            if win::probe::start_time(binding.pid) != Some(binding.start_time) {
+                return Err("selected application exited; restart with fresh consent".into());
+            }
+            backends.probe = Box::new(win::probe::WinProbe);
+        }
+        backends.capture = Box::new(win::capture::WinCapture::new(scope.binding())?);
         trace_capture("installing stop hooks");
         let monitor = win::monitor::Monitor::start()?;
         trace_capture("opening desktop session");
@@ -148,7 +173,7 @@ pub(crate) fn start_offline_capture(python: PathBuf, decision: CaptureDecision) 
             transport,
             backends,
             Mode::DryRun,
-            CaptureScope::FullScreen { display: 1 },
+            scope,
             decision,
             Box::new(move || monitor.drain()),
         )?;
@@ -324,7 +349,10 @@ mod tests {
                 if update.is_some_and(|u| u.frame_available) {
                     break;
                 }
-                assert!(worker.try_finish().is_none(), "cloud capture worker closed before first frame");
+                assert!(
+                    worker.try_finish().is_none(),
+                    "cloud capture worker closed before first frame"
+                );
                 assert!(std::time::Instant::now() < deadline, "cloud capture startup timeout");
                 std::thread::sleep(Duration::from_millis(20));
             }

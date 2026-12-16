@@ -187,6 +187,21 @@ impl Preview {
     }
 
     #[cfg(windows)]
+    pub fn start_offline_private(
+        &mut self,
+        python: std::path::PathBuf,
+        app: crate::private_apps::PrivateApp,
+        decision: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_offline_private(python, app, decision)?;
+        self.install(worker, true);
+        Ok(())
+    }
+
+    #[cfg(windows)]
     pub fn start_cloud_synthetic(
         &mut self,
         python: std::path::PathBuf,
