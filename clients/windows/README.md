@@ -598,3 +598,24 @@ or cloud request is triggered by these tests. Foreground loss may cancel
 arming immediately on CI. Stop also revokes an outstanding local audio
 consent dialog decision so late approval cannot restart audio. Actual
 hardware, live provider audio and actual model inference remain untested.
+
+### Native streaming adapters (device diagnostics)
+
+CI 49754383322 passed 82 Windows library tests including the owned Live
+fixture. Preserved follow-up 2b49bb3 and its passing Windows/format/native
+consent smoke gates (49756070603; macOS/Swift/install cancelled).
+The new WASAPI capture path releases each device packet before callback,
+reuses existing PCM capture validation and emits 100 ms chunks without
+retaining a complete recording. Bounded playback queue (2 seconds) uses
+monotonic generations to reject stale producer packets. The persistent
+render worker detects generation changes, drops its local remainder,
+and stops/resets WASAPI before new-generation playback. Queue overflow
+closes the queue. Existing local record/play API is preserved. Initial
+streaming diagnostics are bounded to 15 seconds; no device is opened
+without explicit consent. --local-mic counts and discards 50 chunks;
+--local-speaker plays quiet synthetic tones with an interruption. Neither
+mode uses a screen, files, cloud or the other audio device. Ctrl+C exits.
+Mock tests cover chunk ordering, epoch invalidation and terminal overflow;
+physical audio latency, driver stalls, actual interruption and duplex
+integration with LiveAgent remain unvalidated. The diagnostic uses
+separate devices, not yet a full conversational Live client.

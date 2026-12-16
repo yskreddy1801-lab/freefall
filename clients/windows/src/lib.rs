@@ -22,6 +22,7 @@
 
 pub mod audio;
 pub mod audio_preview;
+pub mod audio_stream;
 pub mod background;
 pub mod brain_process;
 #[cfg(windows)]

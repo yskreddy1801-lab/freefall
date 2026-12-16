@@ -13,6 +13,7 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 
 use crate::audio::{AudioConsent, LocalPcm, SAMPLE_RATE, recording_bytes};
+use crate::audio_stream::{CHUNK_BYTES, Chunker, PlaybackQueue};
 
 const POLL: Duration = Duration::from_millis(10);
 const STALL: Duration = Duration::from_secs(2);
@@ -109,6 +110,41 @@ pub fn record_until_release(
     released: impl Fn() -> bool,
 ) -> Result<LocalPcm, String> {
     let wanted = recording_bytes(consent, duration)?;
+    let mut pcm = Vec::with_capacity(wanted);
+    capture_packets(wanted, duration, stop, released, |packet| {
+        pcm.extend_from_slice(packet);
+        Ok(())
+    })?;
+    LocalPcm::new(pcm)
+}
+
+/// Deliver 100 ms chunks as they arrive, not after accumulating the
+/// recording. The callback must be nonblocking; backpressure is terminal.
+/// The first hardware preview is intentionally limited to 15 seconds.
+pub fn stream_capture(
+    consent: AudioConsent,
+    duration: Duration,
+    stop: impl Fn() -> bool,
+    emit: impl FnMut(Vec<u8>) -> Result<(), String>,
+) -> Result<(), String> {
+    let wanted = recording_bytes(consent, duration)?;
+    if wanted % CHUNK_BYTES != 0 {
+        return Err("stream duration must align to 100 ms audio chunks".into());
+    }
+    let mut chunker = Chunker::default();
+    let mut emit = emit;
+    capture_packets(wanted, duration, stop, || false, |packet| {
+        chunker.feed(packet, &mut emit)
+    })
+}
+
+fn capture_packets(
+    wanted: usize,
+    duration: Duration,
+    stop: impl Fn() -> bool,
+    released: impl Fn() -> bool,
+    mut emit: impl FnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
     cancelled(&stop)?;
     if released() {
         return Err("push-to-talk released before recording started".into());
@@ -124,9 +160,9 @@ pub fn record_until_release(
         return Err("push-to-talk released before recording started".into());
     }
     unsafe { stream.0.Start() }.map_err(|_| "microphone start failed")?;
-    let mut pcm = Vec::with_capacity(wanted);
+    let mut sent = 0usize;
     let deadline = Instant::now() + duration + STALL;
-    while pcm.len() < wanted {
+    while sent < wanted {
         cancelled(&stop)?;
         if released() {
             break;
@@ -153,26 +189,36 @@ pub fn record_until_release(
             continue;
         }
         let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
-        let discontinuous = flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0 && !pcm.is_empty();
+        let discontinuous = flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0 && sent != 0;
         let valid = frames <= capacity && (silent || !data.is_null()) && !discontinuous;
-        if valid {
-            let count = (frames as usize * 2).min(wanted - pcm.len());
+        let packet = if valid {
+            let count = (frames as usize * 2).min(wanted - sent);
             if silent {
-                pcm.resize(pcm.len() + count, 0);
+                vec![0; count]
             } else {
                 // SAFETY: packet is valid until ReleaseBuffer and count
                 // is at most the returned frame count times block alignment.
-                pcm.extend_from_slice(unsafe { std::slice::from_raw_parts(data, count) });
+                unsafe { std::slice::from_raw_parts(data, count) }.to_vec()
             }
-        }
+        } else {
+            Vec::new()
+        };
         unsafe { capture.ReleaseBuffer(frames) }.map_err(|_| "microphone packet release failed")?;
         if !valid {
             return Err("invalid or discontinuous microphone packet".into());
         }
+        cancelled(&stop)?;
+        // The device packet is released before calling user code.
+        // Larger endpoint packets are split before passing to the chunker.
+        for part in packet.chunks(48_000) {
+            cancelled(&stop)?;
+            emit(part)?;
+            sent += part.len();
+        }
     }
     cancelled(&stop)?;
     unsafe { stream.0.Stop() }.map_err(|_| "microphone stop failed")?;
-    LocalPcm::new(pcm)
+    Ok(())
 }
 
 /// Play one bounded recording on the default render endpoint, with explicit
@@ -235,6 +281,90 @@ pub fn play_local(consent: AudioConsent, pcm: &LocalPcm, stop: impl Fn() -> bool
     unsafe { stream.0.Stop() }.map_err(|_| "audio playback stop failed".to_owned())
 }
 
+/// Persistent shared-mode output for bounded Live packets. On interruption,
+/// discard the partially submitted packet and stop/reset the device before
+/// accepting the next generation. A driver call may delay cancellation.
+pub fn stream_playback(
+    consent: AudioConsent,
+    queue: &PlaybackQueue,
+    duration: Duration,
+    stop: impl Fn() -> bool,
+) -> Result<(), String> {
+    if consent != AudioConsent::Approved || duration.is_zero() || duration > crate::audio::MAX_RECORDING {
+        return Err("stream playback requires approval and a bounded duration".into());
+    }
+    cancelled(&stop)?;
+    let Some(mut epoch) = queue.generation()? else {
+        return Ok(());
+    };
+    let _apartment = Apartment::enter()?;
+    let stream = Stream(open(eRender)?);
+    let render: IAudioRenderClient =
+        unsafe { stream.0.GetService() }.map_err(|_| "audio render service unavailable")?;
+    let capacity = unsafe { stream.0.GetBufferSize() }.map_err(|_| "audio render buffer unavailable")?;
+    if capacity == 0 {
+        return Err("empty streaming render buffer".into());
+    }
+    let deadline = Instant::now() + duration;
+    let mut started = false;
+    let mut packet = Vec::new();
+    let mut offset = 0usize;
+    while Instant::now() < deadline {
+        cancelled(&stop)?;
+        let Some(current) = queue.generation()? else {
+            return Ok(());
+        };
+        if current != epoch {
+            if started {
+                unsafe { stream.0.Stop() }.map_err(|_| "stream interruption stop failed")?;
+            }
+            unsafe { stream.0.Reset() }.map_err(|_| "stream interruption reset failed")?;
+            started = false;
+            packet.clear();
+            offset = 0;
+            epoch = current;
+        }
+        if offset == packet.len() {
+            let Some(next) = queue.pop(epoch)? else {
+                std::thread::sleep(POLL);
+                continue;
+            };
+            packet = next;
+            offset = 0;
+        }
+        let padding = unsafe { stream.0.GetCurrentPadding() }.map_err(|_| "stream render padding unavailable")?;
+        let free = capacity.checked_sub(padding).ok_or("invalid streaming render padding")?;
+        let frames = free.min(((packet.len() - offset) / 2) as u32);
+        if frames == 0 {
+            std::thread::sleep(POLL);
+            continue;
+        }
+        cancelled(&stop)?;
+        if queue.generation()? != Some(epoch) {
+            continue;
+        }
+        // SAFETY: requested frames fit the available render buffer.
+        let data = unsafe { render.GetBuffer(frames) }.map_err(|_| "stream render packet unavailable")?;
+        if data.is_null() {
+            let _ = unsafe { render.ReleaseBuffer(0, 0) };
+            return Err("invalid streaming render packet".into());
+        }
+        let count = frames as usize * 2;
+        // SAFETY: both distinct buffers contain at least count bytes.
+        unsafe { std::ptr::copy_nonoverlapping(packet[offset..].as_ptr(), data, count) };
+        unsafe { render.ReleaseBuffer(frames, 0) }.map_err(|_| "stream render packet release failed")?;
+        offset += count;
+        // Interrupt may have raced with the write. Do not start playback of
+        // a stale generation; the next iteration resets the endpoint.
+        if !started && queue.generation()? == Some(epoch) {
+            cancelled(&stop)?;
+            unsafe { stream.0.Start() }.map_err(|_| "stream playback start failed")?;
+            started = true;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +377,11 @@ mod tests {
         let pcm = LocalPcm::new(vec![0; 4800]).unwrap();
         assert!(play_local(AudioConsent::Denied, &pcm, || false).is_err());
         assert!(play_local(AudioConsent::Approved, &pcm, || true).is_err());
+        assert!(stream_capture(AudioConsent::Denied, Duration::from_secs(1), || false, |_| panic!("denied")).is_err());
+        assert!(stream_capture(AudioConsent::Approved, Duration::from_secs(1), || true, |_| panic!("cancelled")).is_err());
+        let queue = PlaybackQueue::default();
+        assert!(stream_playback(AudioConsent::Denied, &queue, Duration::from_secs(1), || false).is_err());
+        assert!(stream_playback(AudioConsent::Approved, &queue, Duration::from_secs(1), || true).is_err());
     }
 
     #[test]
