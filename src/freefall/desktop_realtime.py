@@ -5,6 +5,7 @@ consent. The existing general-purpose Live backend remains unchanged.
 """
 
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -13,6 +14,7 @@ import ssl
 import certifi
 from websockets.asyncio.client import connect
 
+from .live.base import LiveEvent
 from .live.openai import OpenAIRealtimeBackend
 from .providers.base import ProviderError
 
@@ -140,15 +142,74 @@ class DesktopRealtime(OpenAIRealtimeBackend):
         raise ProviderError("desktop Live tools disabled")
 
     async def events(self):
+        # Keep identity at the transport boundary: shared LiveEvent intentionally
+        # has no response ID. Never let a cancelled response reopen playback.
+        active = None
+        seen = set()
+        speaking = False
         try:
-            async for event in super().events():
-                if event.kind in ("tool_call", "error"):
-                    raise ProviderError("desktop Live unexpected provider event")
-                if event.kind == "audio_out" and (not event.audio or len(event.audio) % 2 or len(event.audio) > 96000):
-                    raise ProviderError("invalid desktop Live audio response")
-                if event.kind in ("transcript_in", "transcript_out") and len(event.text.encode("utf-8")) > 4096:
-                    raise ProviderError("desktop Live transcript too large")
-                yield event
+            while True:
+                ev = json.loads(await self._ws.recv())
+                kind = ev.get("type")
+                if kind == "input_audio_buffer.speech_started":
+                    speaking = True
+                    yield LiveEvent("activity", active=True)
+                    if active is not None:
+                        active = None
+                        yield LiveEvent("interrupted")
+                elif kind == "input_audio_buffer.speech_stopped":
+                    speaking = False
+                    yield LiveEvent("activity", active=False)
+                elif kind == "response.created":
+                    rid = (ev.get("response") or {}).get("id")
+                    if not isinstance(rid, str) or not rid or len(rid) > 256 or rid in seen:
+                        raise ValueError("invalid response identity")
+                    if len(seen) >= 256 or active is not None:
+                        raise ValueError("unexpected concurrent response")
+                    seen.add(rid)
+                    if not speaking:
+                        active = rid
+                        yield LiveEvent("response_started")
+                elif kind in ("response.output_audio.delta", "response.output_audio_transcript.delta",
+                              "response.output_text.delta"):
+                    rid = ev.get("response_id")
+                    if not isinstance(rid, str) or rid not in seen:
+                        raise ValueError("unknown response identity")
+                    if speaking or active != rid:
+                        continue
+                    if kind == "response.output_audio.delta":
+                        pcm = base64.b64decode(ev.get("delta", ""), validate=True)
+                        if not pcm or len(pcm) % 2 or len(pcm) > 96000:
+                            raise ValueError("invalid desktop Live audio response")
+                        yield LiveEvent("audio_out", audio=pcm)
+                    else:
+                        text = ev.get("delta", "")
+                        if not isinstance(text, str) or len(text.encode("utf-8")) > 4096:
+                            raise ValueError("desktop Live transcript too large")
+                        yield LiveEvent("transcript_out", text=text)
+                elif kind == "response.done":
+                    response = ev.get("response") or {}
+                    rid = response.get("id")
+                    if not isinstance(rid, str) or rid not in seen:
+                        raise ValueError("unknown completed response")
+                    if rid != active:
+                        continue
+                    active = None
+                    if response.get("status") == "cancelled":
+                        yield LiveEvent("interrupted")
+                    elif response.get("status") == "completed":
+                        yield LiveEvent("turn_complete")
+                    else:
+                        raise ValueError("desktop Live response failed")
+                elif kind in ("conversation.item.input_audio_transcription.delta",
+                              "conversation.item.input_audio_transcription.completed"):
+                    final = kind.endswith(".completed")
+                    text = ev.get("transcript" if final else "delta", "")
+                    if not isinstance(text, str) or len(text.encode("utf-8")) > 4096:
+                        raise ValueError("desktop Live transcript too large")
+                    yield LiveEvent("transcript_in", text=text, final=final)
+                elif kind in ("response.function_call_arguments.done", "response.function_call_arguments.delta", "error"):
+                    raise ValueError("desktop Live unexpected provider event")
         except Exception:
             raise ProviderError("desktop Live provider stream failed") from None
 
