@@ -72,6 +72,12 @@ impl PreparedProvider {
         Self::new(spec, endpoint, "OPENAI_API_KEY".into(), credential)
     }
 
+    #[cfg(all(test, windows))]
+    pub(crate) fn test_live_selection() -> Self {
+        let spec = "openai-realtime:test-model";
+        Self::new(spec, live_endpoint(spec).unwrap(), "OPENAI_API_KEY".into(), "test-only-key".into()).unwrap()
+    }
+
     pub fn live_disclosure(&self) -> Result<String, String> {
         if live_endpoint(&self.spec)? != self.endpoint {
             return Err("selection is not an approved Live route".into());

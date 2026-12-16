@@ -15,6 +15,7 @@ const UI_LEASE: Duration = Duration::from_millis(750);
 struct Lease {
     stop: AtomicBool,
     last_poll: Mutex<Instant>,
+    transcript: Mutex<(String, String)>,
 }
 
 impl Lease {
@@ -23,6 +24,7 @@ impl Lease {
         Self {
             stop: AtomicBool::new(false),
             last_poll: Mutex::new(Instant::now()),
+            transcript: Mutex::new((String::new(), String::new())),
         }
     }
 
@@ -54,6 +56,7 @@ struct Job {
 pub struct LiveWindow {
     job: Option<Job>,
     pub status: String,
+    pub transcript: String,
 }
 
 impl Default for LiveWindow {
@@ -61,6 +64,7 @@ impl Default for LiveWindow {
         Self {
             job: None,
             status: "Idle. No microphone or speaker is open.".into(),
+            transcript: String::new(),
         }
     }
 }
@@ -83,6 +87,7 @@ impl LiveWindow {
         if microphone != AudioConsent::Approved || speaker != AudioConsent::Approved {
             return Err("both Live approvals required".into());
         }
+        self.transcript.clear();
         let lease = Arc::new(Lease::new());
         let token = lease.clone();
         let thread = thread::Builder::new()
@@ -120,7 +125,41 @@ impl LiveWindow {
         })
     }
 
+    #[cfg(windows)]
+    pub fn start_cloud(
+        &mut self,
+        python: std::path::PathBuf,
+        provider: crate::desktop_provider::PreparedProvider,
+        microphone: AudioConsent,
+        speaker: AudioConsent,
+    ) -> Result<(), String> {
+        provider.live_disclosure()?;
+        self.start_with(microphone, speaker, move |lease| {
+            let result = crate::duplex_live::run_cloud_device(
+                &python,
+                &provider,
+                microphone,
+                speaker,
+                || lease.cancelled(false),
+                |p| {
+                    if !lease.cancelled(false) {
+                        if let Ok(mut text) = lease.transcript.lock() {
+                            *text = (p.user_text.clone(), p.agent_text.clone());
+                        }
+                    }
+                },
+            )?;
+            Ok(format!(
+                "Completed: {} replies, {} voice packets. Realtime session closed.",
+                result.final_replies, result.voice_frames
+            ))
+        })?;
+        self.status = "Starting approved OpenAI Realtime audio-only session. Stop cancels.".into();
+        Ok(())
+    }
+
     pub fn stop(&mut self) {
+        self.transcript.clear();
         if let Some(job) = &self.job {
             job.lease.stop.store(true, Ordering::Release);
             self.status = "Stopping Live. Waiting for local worker cleanup.".into();
@@ -133,13 +172,19 @@ impl LiveWindow {
         };
         let cancelled = job.lease.cancelled(true);
         if cancelled {
+            self.transcript.clear();
             self.status = "Stopping Live. Waiting for local worker cleanup.".into();
+        } else if let Ok(text) = job.lease.transcript.lock() {
+            self.transcript = format!("You: {}\r\nAssistant: {}", text.0, text.1);
         }
         if !job.thread.is_finished() {
             return;
         }
         let job = self.job.take().expect("finished Live worker");
         let result = job.thread.join();
+        if cancelled || !matches!(&result, Ok(Ok(_))) {
+            self.transcript.clear();
+        }
         self.status = match result {
             Err(_) => "Live worker failed. Session closed.".into(),
             Ok(_) if cancelled => "Live stopped. Local workers closed.".into(),

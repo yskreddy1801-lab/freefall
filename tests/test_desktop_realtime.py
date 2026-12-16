@@ -63,13 +63,15 @@ def test_route_and_credentials():
 
 def test_exact_connection_and_audio_only_protocol():
     async def scenario():
-        socket = FakeSocket([
-            {"type": "session.created"},
-            updated(),
-            {"type": "response.output_audio.delta", "delta": base64.b64encode(bytes(CHUNK_BYTES)).decode()},
-            {"type": "response.done", "response": {"status": "completed"}},
-            {"type": "response.function_call_arguments.done", "name": "act", "arguments": "{}"},
-        ])
+        socket = FakeSocket(
+            [
+                {"type": "session.created"},
+                updated(),
+                {"type": "response.output_audio.delta", "delta": base64.b64encode(bytes(CHUNK_BYTES)).decode()},
+                {"type": "response.done", "response": {"status": "completed"}},
+                {"type": "response.function_call_arguments.done", "name": "act", "arguments": "{}"},
+            ]
+        )
         calls = []
 
         def connector(uri, **kwargs):

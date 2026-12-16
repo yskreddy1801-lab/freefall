@@ -1,8 +1,7 @@
 """Restricted audio-only OpenAI Realtime transport for Windows desktop.
 
-This adapter is not yet wired into the native Live window. No connection
-is made until the owning session calls connect after user consent. The
-existing general-purpose Live backend remains unchanged.
+No connection is made until the owning session calls connect after user
+consent. The existing general-purpose Live backend remains unchanged.
 """
 
 import asyncio
@@ -22,7 +21,9 @@ _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 ENDPOINT = "wss://api.openai.com/v1/realtime"
 MAX_CHUNKS = 150
 CHUNK_BYTES = 4800
-INSTRUCTIONS = "You are an audio-only conversational assistant. Respond to the user's speech. You have no tools or screen."
+INSTRUCTIONS = (
+    "You are an audio-only conversational assistant. Respond to the user's speech. You have no tools or screen."
+)
 
 
 def live_route(spec):

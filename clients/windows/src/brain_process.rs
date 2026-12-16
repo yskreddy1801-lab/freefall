@@ -138,6 +138,42 @@ impl BrainProcess {
     }
 
     #[cfg(windows)]
+    pub(crate) fn spawn_realtime(
+        python: &Path,
+        port: u16,
+        token: &str,
+        provider: &crate::desktop_provider::PreparedProvider,
+        fixture: bool,
+    ) -> io::Result<Self> {
+        if !python.is_absolute() || !python.is_file() || port == 0 || provider.live_disclosure().is_err() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "trusted absolute Python and approved Live route required",
+            ));
+        }
+        let mut command = Command::new(python);
+        provider.apply_environment(&mut command);
+        command
+            .args(["-I", "-B", "-u", "-m", "freefall.desktop_live_cloud", "--port"])
+            .arg(port.to_string())
+            .arg("--provider")
+            .arg(provider.spec())
+            .arg("--endpoint")
+            .arg(provider.endpoint())
+            .env("FREEFALL_DESKTOP_SESSION_TOKEN", token)
+            .current_dir(python.parent().expect("absolute executable has a parent"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if fixture {
+            command.arg("--fixture");
+        }
+        Ok(Self {
+            child: command.spawn()?,
+        })
+    }
+
+    #[cfg(windows)]
     pub(crate) fn spawn_cloud(
         python: &Path,
         port: u16,

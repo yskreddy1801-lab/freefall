@@ -673,3 +673,25 @@ loopback redirect tests require no API keys or external services. This
 adapter is not wired into the native Live window or provider child yet;
 no external microphone transmission is enabled by this commit. Actual
 provider response schema, latency, retention and hardware remain gates.
+
+### Bounded external audio-only Live session
+
+CI 49764598211 passed 90 Windows library tests including route isolation,
+owned duplex fixture and Windows-target Rust. Python Ubuntu passed 1833
+with 33 skipped; Windows Python was running at review. Applied two Ruff
+formatting fixes. New --cloud-vault ABSOLUTE_PYTHON openai-realtime:MODEL
+mode reads only the named OpenAI vault credential, discloses exact route,
+model, audio/transcription and charges/retention, and independently asks
+speaker consent. The owned authenticated single-use relay connects only
+after approval, rejects everything except bounded PCM and stop, uses no
+planner/tools/screen, and waits for provider acknowledgement before native
+capture. Same duplex pump and bounded queues; latest user/assistant text
+is shared in memory with the window, no session logging. Stop, focus loss,
+expired UI lease and close cancel. Because the inherited parser does not
+retain response IDs, a provider interrupted event ends the session rather
+than risk stale speech. Five-second input/short output diagnostic limit,
+no automatic reconnect. Explicit test-only child uses a fake backend with
+fixed dummy selection and no external network. New CI must validate the
+owned cloud relay mock and native UI compilation. Real provider schema,
+actual microphone/speaker, AEC, response drain and full Live parity remain
+unverified. No automatic audio sharing or release.

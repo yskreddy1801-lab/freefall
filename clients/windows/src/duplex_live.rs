@@ -21,6 +21,13 @@ const CAPTURE_TIME: Duration = Duration::from_secs(5);
 const PLAYBACK_TIME: Duration = Duration::from_secs(12);
 const INPUT_CAPACITY: usize = 5;
 
+enum Route<'a> {
+    #[cfg(test)]
+    Fixture,
+    LocalDevice,
+    Realtime(&'a crate::desktop_provider::PreparedProvider, bool),
+}
+
 struct Cleanup<'a> {
     stop: &'a AtomicBool,
     queue: &'a PlaybackQueue,
@@ -43,8 +50,29 @@ pub fn run_local_device(
         python,
         microphone,
         speaker,
-        true,
+        Route::LocalDevice,
         cancelled,
+        |_| {},
+        |stop, emit| crate::win::audio::stream_capture(microphone, CAPTURE_TIME, || stop.load(Ordering::Acquire), emit),
+        |_, queue| crate::win::audio::stream_playback(speaker, queue, PLAYBACK_TIME, || false),
+    )
+}
+
+pub fn run_cloud_device(
+    python: &Path,
+    provider: &crate::desktop_provider::PreparedProvider,
+    microphone: AudioConsent,
+    speaker: AudioConsent,
+    cancelled: impl Fn() -> bool,
+    update: impl FnMut(&LivePreview),
+) -> Result<LivePreview, String> {
+    run_duplex(
+        python,
+        microphone,
+        speaker,
+        Route::Realtime(provider, false),
+        cancelled,
+        update,
         |stop, emit| crate::win::audio::stream_capture(microphone, CAPTURE_TIME, || stop.load(Ordering::Acquire), emit),
         |_, queue| crate::win::audio::stream_playback(speaker, queue, PLAYBACK_TIME, || false),
     )
@@ -55,8 +83,9 @@ fn run_duplex(
     python: &Path,
     microphone: AudioConsent,
     speaker: AudioConsent,
-    local_device: bool,
+    route: Route<'_>,
     cancelled: impl Fn() -> bool,
+    mut update: impl FnMut(&LivePreview),
     capture: impl FnOnce(&AtomicBool, &mut dyn FnMut(Vec<u8>) -> Result<(), String>) -> Result<(), String> + Send,
     playback: impl FnOnce(&AtomicBool, &PlaybackQueue) -> Result<(), String> + Send,
 ) -> Result<LivePreview, String> {
@@ -66,10 +95,18 @@ fn run_duplex(
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     drop(listener);
-    let owner = if local_device {
-        OwnedBrain::spawn_live_device(python, port)?
-    } else {
-        OwnedBrain::spawn_live_fixture(python, port)?
+    let (owner, spec, mut state) = match route {
+        #[cfg(test)]
+        Route::Fixture => (OwnedBrain::spawn_live_fixture(python, port)?, SPEC, LivePreview::default()),
+        Route::LocalDevice => (OwnedBrain::spawn_live_device(python, port)?, SPEC, LivePreview::default()),
+        Route::Realtime(provider, fixture) => {
+            provider.live_disclosure()?;
+            (
+                OwnedBrain::spawn_realtime(python, port, provider, fixture)?,
+                provider.spec(),
+                LivePreview::for_provider(provider.spec())?,
+            )
+        }
     };
     let mut transport = owner.into_transport(Duration::from_secs(20), &cancelled)?;
     if cancelled() {
@@ -82,9 +119,8 @@ fn run_duplex(
         }})
         .to_string(),
     )?;
-    transport.send_text(json!({"type":"live.start","data":{"provider":SPEC,"speak":true}}).to_string())?;
-    let mut state = LivePreview::default();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    transport.send_text(json!({"type":"live.start","data":{"provider":spec,"speak":true}}).to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(22);
     while state.phase == LivePhase::Starting {
         if cancelled() || Instant::now() >= deadline {
             return Err("local Live startup cancelled or timed out".into());
@@ -98,6 +134,7 @@ fn run_duplex(
     if state.phase != LivePhase::Listening || cancelled() {
         return Err("local Live session not active".into());
     }
+    update(&state);
     let stop = AtomicBool::new(false);
     let queue = PlaybackQueue::default();
     let (tx, rx) = sync_channel::<Vec<u8>>(INPUT_CAPACITY);
@@ -159,7 +196,10 @@ fn run_duplex(
                     return Err("local Live cancelled".into());
                 }
                 match transport.recv(Duration::from_millis(15))? {
-                    Some(Incoming::Text(text)) => state.text(&text)?,
+                    Some(Incoming::Text(text)) => {
+                        state.text(&text)?;
+                        update(&state);
+                    }
                     Some(Incoming::Binary(bytes)) => state.voice(&bytes)?,
                     Some(Incoming::Closed) => return Err("local Live child closed".into()),
                     None => {}
@@ -208,6 +248,7 @@ fn run_duplex(
         outcome?;
         capture_result?;
         playback_result?;
+        update(&state);
         Ok(state)
     })
 }
@@ -230,6 +271,44 @@ mod tests {
     }
 
     #[test]
+    fn owned_cloud_relay_with_mock_devices_and_no_external_connection() {
+        let Ok(python) = std::env::var("FREEFALL_PYTHON") else {
+            eprintln!("skipped: FREEFALL_PYTHON not configured");
+            return;
+        };
+        let provider = crate::desktop_provider::PreparedProvider::test_live_selection();
+        let mut updates = 0;
+        let result = run_duplex(
+            Path::new(&python),
+            AudioConsent::Approved,
+            AudioConsent::Approved,
+            Route::Realtime(&provider, true),
+            || false,
+            |_| updates += 1,
+            |_, emit| {
+                emit(vec![0; CHUNK_BYTES])?;
+                thread::sleep(Duration::from_millis(300));
+                Ok(())
+            },
+            |stop, queue| {
+                while !stop.load(Ordering::Acquire) {
+                    let Some(epoch) = queue.generation()? else {
+                        break;
+                    };
+                    let _ = queue.pop(epoch)?;
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(result.phase, LivePhase::Closed);
+        assert_eq!(result.final_replies, 1);
+        assert_eq!(result.voice_frames, 1);
+        assert!(updates >= 3);
+    }
+
+    #[test]
     fn same_duplex_pump_with_mock_devices() {
         let Ok(python) = std::env::var("FREEFALL_PYTHON") else {
             eprintln!("skipped: FREEFALL_PYTHON not configured");
@@ -239,8 +318,9 @@ mod tests {
             Path::new(&python),
             AudioConsent::Approved,
             AudioConsent::Approved,
-            false,
+            Route::Fixture,
             || false,
+            |_| {},
             |stop, emit| {
                 let tone = 2000i16.to_le_bytes().repeat(2400);
                 for _ in 0..2 {

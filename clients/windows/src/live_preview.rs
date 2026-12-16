@@ -31,23 +31,33 @@ pub struct LivePreview {
     last_seq: u32,
     interrupted: bool,
     voice_generation: u64,
+    provider: Option<String>,
 }
 
 impl LivePreview {
+    pub fn for_provider(spec: &str) -> Result<Self, String> {
+        crate::desktop_provider::live_endpoint(spec)?;
+        Ok(Self {
+            provider: Some(spec.to_owned()),
+            ..Self::default()
+        })
+    }
+
     pub fn text(&mut self, raw: &str) -> Result<(), String> {
         let event: Value = serde_json::from_str(raw).map_err(|_| "invalid Live event")?;
         let d = &event["data"];
+        let approved = self.provider.as_deref().unwrap_or(SPEC);
         match event["type"].as_str() {
             Some("session.created" | "computer.label.updated") if self.phase == LivePhase::Starting => {}
             Some("live.state")
-                if d["provider"] == SPEC
+                if d["provider"] == approved
                     && d["on"] == true
                     && self.phase == LivePhase::Starting
                     && d["audio_rate"] == 24000 =>
             {
                 self.phase = LivePhase::Listening;
             }
-            Some("live.state") if d["provider"] == SPEC && d["on"] == false && self.phase == LivePhase::Stopping => {
+            Some("live.state") if d["provider"] == approved && d["on"] == false && self.phase == LivePhase::Stopping => {
                 self.clear_voice();
                 self.phase = LivePhase::Closed;
             }
@@ -63,6 +73,11 @@ impl LivePreview {
                         self.clear_voice();
                         self.interrupted = true;
                         self.interruptions += 1;
+                    }
+                    Some("agent") if active && self.provider.is_some() => {
+                        // The restricted cloud relay issues this only on a
+                        // fresh response after the previous turn is closed.
+                        self.interrupted = false;
                     }
                     Some("agent") => {}
                     _ => return Err("invalid Live activity role".into()),

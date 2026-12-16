@@ -1,4 +1,4 @@
-//! Native local Live diagnostic window, no remote model or screen sharing.
+//! Native Live window. Explicit audio-only cloud mode; no screen sharing.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(not(windows))]
@@ -10,19 +10,31 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [flag, python] = args.as_slice() else {
-        eprintln!("usage: freefall-live-window --fixture | --local-device ABSOLUTE_PYTHON");
-        std::process::exit(2);
+    let (python, local_device, cloud) = match args.as_slice() {
+        [flag, python] if flag == "--fixture" || flag == "--local-device" => {
+            (python, flag == "--local-device", None)
+        }
+        [flag, python, model] if flag == "--cloud-vault" => {
+            let Some(model) = model.to_str() else {
+                std::process::exit(2);
+            };
+            if freefall_windows::desktop_provider::live_endpoint(model).is_err() {
+                eprintln!("invalid Realtime provider selection");
+                std::process::exit(2);
+            }
+            (python, false, Some(model.to_owned()))
+        }
+        _ => {
+            eprintln!("usage: freefall-live-window --fixture | --local-device ABSOLUTE_PYTHON | --cloud-vault ABSOLUTE_PYTHON openai-realtime:MODEL");
+            std::process::exit(2);
+        }
     };
-    if flag != "--fixture" && flag != "--local-device" {
-        std::process::exit(2);
-    }
     let python = std::path::PathBuf::from(python);
     if !python.is_absolute() || !python.is_file() {
         eprintln!("absolute trusted Python executable required");
         std::process::exit(2);
     }
-    if let Err(error) = app::run(python, flag == "--local-device") {
+    if let Err(error) = app::run(python, local_device, cloud) {
         eprintln!("local Live window: {error}");
         std::process::exit(1);
     }
@@ -34,17 +46,18 @@ mod app {
     use std::path::PathBuf;
 
     use freefall_windows::audio::AudioConsent;
+    use freefall_windows::desktop_provider::PreparedProvider;
     use freefall_windows::live_window::LiveWindow;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetDlgItem,
+        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_MULTILINE, ES_READONLY, GetDlgItem,
         GetForegroundWindow, GetMessageW, HMENU, IDC_ARROW, IDYES, IsDialogMessageW, KillTimer, LoadCursorW,
         MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
         SetTimer, SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE,
-        WM_CANCELMODE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_SYSMENU,
+        WM_CANCELMODE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_SYSMENU,
         WS_TABSTOP, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
@@ -52,12 +65,14 @@ mod app {
     const START: i32 = 101;
     const STOP: i32 = 102;
     const STATUS: i32 = 103;
+    const TRANSCRIPT: i32 = 104;
 
     #[derive(Default)]
     struct Ui {
         session: LiveWindow,
         python: PathBuf,
         local_device: bool,
+        cloud: Option<String>,
         prompting: bool,
         revoked: bool,
         closing: bool,
@@ -73,11 +88,12 @@ mod app {
     }
 
     fn render(hwnd: HWND) {
-        let (start, stop, status) = UI.with_borrow(|ui| {
+        let (start, stop, status, transcript) = UI.with_borrow(|ui| {
             (
                 !ui.closing && !ui.prompting && !ui.session.is_busy(),
                 ui.session.is_busy() || ui.prompting,
                 ui.session.status.clone(),
+                ui.session.transcript.clone(),
             )
         });
         // SAFETY: only our own child controls, no state borrow across calls.
@@ -87,9 +103,11 @@ mod app {
                     let _ = EnableWindow(child, enabled);
                 }
             }
-            if let Ok(child) = GetDlgItem(Some(hwnd), STATUS) {
-                let wide: Vec<u16> = status.encode_utf16().chain(Some(0)).collect();
-                let _ = SetWindowTextW(child, PCWSTR(wide.as_ptr()));
+            for (id, value) in [(STATUS, status), (TRANSCRIPT, transcript)] {
+                if let Ok(child) = GetDlgItem(Some(hwnd), id) {
+                    let wide: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
+                    let _ = SetWindowTextW(child, PCWSTR(wide.as_ptr()));
+                }
             }
         }
     }
@@ -121,13 +139,35 @@ mod app {
             }
             ui.prompting = true;
             ui.revoked = false;
-            Some((ui.python.clone(), ui.local_device))
+            Some((ui.python.clone(), ui.local_device, ui.cloud.clone()))
         });
-        let Some((python, device)) = selection else {
+        let Some((python, device, cloud)) = selection else {
             return;
         };
         render(hwnd);
-        let mic = approval(
+        let provider = if let Some(spec) = cloud {
+            match PreparedProvider::from_live_windows_vault(&spec) {
+                Ok(provider) => Some(provider),
+                Err(_) => {
+                    UI.with_borrow_mut(|ui| {
+                        ui.prompting = false;
+                        ui.session.status = "Selected Windows Credential Manager entry is unavailable.".into();
+                    });
+                    render(hwnd);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let cloud_consent = provider.as_ref().and_then(|p| p.live_disclosure().ok()).map(|text| {
+            let message = format!("{text} Up to five seconds of microphone capture. Use headphones. Stop or leave this window to cancel.");
+            message.encode_utf16().chain(Some(0)).collect::<Vec<_>>()
+        });
+        let mic = if let Some(wide) = cloud_consent.as_ref() {
+            approval(hwnd, PCWSTR(wide.as_ptr()))
+        } else {
+            approval(
             hwnd,
             if device {
                 w!(
@@ -136,27 +176,33 @@ mod app {
             } else {
                 w!("Run the synthetic local Live fixture? No microphone, speaker, screen or cloud will be accessed.")
             },
-        );
+            )
+        };
         let allowed = UI.with_borrow(|ui| !ui.revoked && !ui.closing);
         let speaker = mic
             && allowed
-            && (!device
+            && ((!device && provider.is_none())
                 || approval(
                     hwnd,
-                    w!(
-                        "Play quiet synthetic response tones through the default speakers? This is a diagnostic, not AI speech. Stop or leaving the window cancels."
-                    ),
+                    if provider.is_some() {
+                        w!("Play OpenAI Realtime voice responses through the default speakers? Nearby people may hear them. Stop or leaving the window cancels.")
+                    } else {
+                        w!(
+                            "Play quiet synthetic response tones through the default speakers? This is a diagnostic, not AI speech. Stop or leaving the window cancels."
+                        )
+                    },
                 ));
         let foreground = unsafe { GetForegroundWindow() } == hwnd;
         UI.with_borrow_mut(|ui| {
             ui.prompting = false;
             if mic && speaker && !ui.revoked && !ui.closing && foreground {
-                if ui
-                    .session
-                    .start(python, device, AudioConsent::Approved, AudioConsent::Approved)
-                    .is_err()
-                {
-                    ui.session.status = "Could not start Live diagnostic.".into();
+                let result = if let Some(provider) = provider {
+                    ui.session.start_cloud(python, provider, AudioConsent::Approved, AudioConsent::Approved)
+                } else {
+                    ui.session.start(python, device, AudioConsent::Approved, AudioConsent::Approved)
+                };
+                if result.is_err() {
+                    ui.session.status = "Could not start approved Live session.".into();
                 }
             } else {
                 ui.session.status = "Live declined or cancelled. No device opened.".into();
@@ -222,10 +268,12 @@ mod app {
         }
     }
 
-    pub fn run(python: PathBuf, local_device: bool) -> windows::core::Result<()> {
+    pub fn run(python: PathBuf, local_device: bool, cloud: Option<String>) -> windows::core::Result<()> {
+        let external = cloud.is_some();
         UI.with_borrow_mut(|ui| {
             ui.python = python;
             ui.local_device = local_device;
+            ui.cloud = cloud;
         });
         // SAFETY: all windows and controls are owned by this UI thread.
         unsafe {
@@ -243,12 +291,12 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                w!("Freefall — local Live diagnostic"),
+                if external { w!("Freefall — OpenAI Realtime audio only") } else { w!("Freefall — local Live diagnostic") },
                 WS_CAPTION | WS_SYSMENU,
                 120,
                 120,
                 620,
-                240,
+                390,
                 None,
                 None,
                 Some(instance.into()),
@@ -257,7 +305,9 @@ mod app {
             for (class, text, id, x, y, width, height, style) in [
                 (
                     w!("STATIC"),
-                    if local_device {
+                    if external {
+                        w!("EXTERNAL AUDIO — OpenAI Realtime; no screen or tools")
+                    } else if local_device {
                         w!("LOCAL DEVICE TEST — microphone + quiet synthetic tones")
                     } else {
                         w!("SYNTHETIC LIVE — no actual microphone or speaker")
@@ -272,7 +322,7 @@ mod app {
                 (w!("STATIC"), w!(""), STATUS, 16, 48, 570, 48, 0),
                 (
                     w!("BUTTON"),
-                    w!("Start local Live"),
+                    w!("Start Live"),
                     START,
                     16,
                     114,
@@ -289,6 +339,16 @@ mod app {
                     160,
                     34,
                     WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                ),
+                (
+                    w!("EDIT"),
+                    w!(""),
+                    TRANSCRIPT,
+                    16,
+                    166,
+                    570,
+                    145,
+                    WS_BORDER.0 | WS_TABSTOP.0 | ES_MULTILINE as u32 | ES_READONLY as u32,
                 ),
             ] {
                 CreateWindowExW(
