@@ -6,6 +6,8 @@ use std::time::Duration;
 pub const SAMPLE_RATE: u32 = 24_000;
 pub const BYTES_PER_SECOND: usize = SAMPLE_RATE as usize * 2;
 pub const MAX_RECORDING: Duration = Duration::from_secs(15);
+pub const MAX_STREAM_CAPTURE: Duration = Duration::from_secs(300);
+pub const MAX_STREAM_PLAYBACK: Duration = Duration::from_secs(320);
 pub const MAX_PCM_BYTES: usize = BYTES_PER_SECOND * 15;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,6 +56,17 @@ pub fn recording_bytes(consent: AudioConsent, duration: Duration) -> Result<usiz
     Ok(frames * 2)
 }
 
+/// Streaming is bounded independently of the in-memory recording contract.
+pub fn streaming_bytes(consent: AudioConsent, duration: Duration) -> Result<usize, String> {
+    if consent != AudioConsent::Approved || duration.is_zero() || duration > MAX_STREAM_CAPTURE {
+        return Err("streaming capture requires approval and a bounded duration".into());
+    }
+    if duration.as_nanos() % 100_000_000 != 0 {
+        return Err("stream duration must align to 100 ms audio chunks".into());
+    }
+    Ok((duration.as_millis() as usize / 100) * 4800)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,6 +85,19 @@ mod tests {
             recording_bytes(AudioConsent::Approved, Duration::from_millis(100)).unwrap(),
             4800
         );
+    }
+
+    #[test]
+    fn streaming_limit_does_not_extend_local_recording() {
+        assert_eq!(
+            streaming_bytes(AudioConsent::Approved, MAX_STREAM_CAPTURE).unwrap(),
+            3000 * 4800
+        );
+        assert!(streaming_bytes(AudioConsent::Denied, MAX_STREAM_CAPTURE).is_err());
+        assert!(streaming_bytes(AudioConsent::Approved, Duration::ZERO).is_err());
+        assert!(streaming_bytes(AudioConsent::Approved, Duration::from_millis(101)).is_err());
+        assert!(streaming_bytes(AudioConsent::Approved, MAX_STREAM_CAPTURE + Duration::from_millis(100)).is_err());
+        assert!(recording_bytes(AudioConsent::Approved, MAX_STREAM_CAPTURE).is_err());
     }
 
     #[test]
