@@ -103,6 +103,36 @@ impl BrainProcess {
     }
 
     #[cfg(windows)]
+    pub(crate) fn spawn_cloud(
+        python: &Path,
+        port: u16,
+        token: &str,
+        provider: &crate::desktop_provider::PreparedProvider,
+    ) -> io::Result<Self> {
+        if !python.is_absolute() || !python.is_file() || port == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "trusted absolute Python and port required",
+            ));
+        }
+        let mut command = Command::new(python);
+        provider.apply_environment(&mut command);
+        command
+            .args(["-I", "-B", "-u", "-m", "freefall.desktop_cloud", "--port"])
+            .arg(port.to_string())
+            .arg("--provider")
+            .arg(provider.spec())
+            .env("FREEFALL_DESKTOP_SESSION_TOKEN", token)
+            .current_dir(python.parent().expect("absolute executable has a parent"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        Ok(Self {
+            child: command.spawn()?,
+        })
+    }
+
+    #[cfg(windows)]
     pub(crate) fn id(&self) -> u32 {
         self.child.id()
     }

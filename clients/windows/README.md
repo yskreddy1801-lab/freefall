@@ -336,3 +336,19 @@ or unapproved proxies, and credential storage and real-capture consent must
 be implemented and tested. The developer-stage environment credential is
 not DPAPI or a production vault. The existing CLI, offline GUI and other
 providers are unchanged. No new dependencies or actual external calls.
+
+### Restricted cloud-brain launch path (developer backend only)
+
+The previous policy CI 49735930898 passed all tests and audits except Rust
+formatting (three hunks, now applied). The new owned cloud child uses the
+same PID-verified authenticated WebSocket and isolated credential snapshot.
+Only synthetic backends are wired in start_cloud_synthetic; no GUI or actual
+screen-sharing path uses this function yet. The server permits one dry-run
+session, rejects unapproved event types and audio, and does not create MCP
+control endpoints. The dedicated model adapter uses the selected catalog
+endpoint only, direct certificate-verified HTTPX TLS, no redirects or ambient
+proxies, and generic errors. Mock transport tests cover both provider
+formats, redirect refusal, model substitution and event rejection. No
+actual provider calls in CI. The server and transport integration remain
+subject to fresh CI; native consent, real cloud media and secure storage
+are still gated. This is not OS-level egress sandboxing.

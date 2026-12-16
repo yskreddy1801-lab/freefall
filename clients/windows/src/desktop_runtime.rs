@@ -157,6 +157,40 @@ pub(crate) fn start_offline_capture(python: PathBuf, decision: CaptureDecision) 
     })
 }
 
+/// Developer-stage cloud path. Only synthetic frames are possible here.
+/// The caller must present the exact prepared disclosure and obtain approval.
+/// Deliberately not wired to the GUI or native capture.
+pub fn start_cloud_synthetic(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    decision: CaptureDecision,
+) -> Result<DesktopWorker, String> {
+    if decision != CaptureDecision::Approved {
+        return Err("cloud sharing was not approved".into());
+    }
+    DesktopWorker::spawn_scoped(move |stop| {
+        let cancelled = || stop.load(Ordering::Acquire);
+        if cancelled() {
+            return Err("desktop startup cancelled".into());
+        }
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        drop(listener);
+        let owner = OwnedBrain::spawn_cloud(&python, port, &provider)?;
+        let transport = owner.into_transport(STARTUP_BUDGET, cancelled)?;
+        let (backends, _) = fakes::backends(None);
+        let session = DesktopSession::start(
+            transport,
+            backends,
+            Mode::DryRun,
+            CaptureScope::FullScreen { display: 1 },
+            decision,
+            Box::new(Vec::new),
+        )?;
+        Ok((session, ()))
+    })
+}
+
 fn trace_capture(stage: &str) {
     if std::env::var("FREEFALL_WINDOWS_E2E").as_deref() == Ok("1") {
         eprintln!("offline capture: {stage}");

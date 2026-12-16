@@ -29,7 +29,9 @@ fn valid_model(model: &str) -> bool {
     !model.is_empty()
         && model.len() <= 128
         && model.as_bytes()[0].is_ascii_alphanumeric()
-        && model.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-/:".contains(&c))
+        && model
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-/:".contains(&c))
         && !model.contains("..")
         && !model.contains("//")
         && !model.ends_with(['/', ':'])
@@ -57,9 +59,10 @@ impl PreparedProvider {
     }
 
     fn new(spec: &str, endpoint: String, credential_env: String, credential: OsString) -> Result<Self, String> {
-        if !credential.to_str().is_some_and(|key| {
-            !key.is_empty() && key.len() <= 4096 && key.bytes().all(|b| (33..=126).contains(&b))
-        }) {
+        if !credential
+            .to_str()
+            .is_some_and(|key| !key.is_empty() && key.len() <= 4096 && key.bytes().all(|b| (33..=126).contains(&b)))
+        {
             return Err("invalid selected provider credential".into());
         }
         Ok(Self {
@@ -142,12 +145,15 @@ mod tests {
         command.env("UNAPPROVED_SETTING", "not forwarded");
         p.apply_environment(&mut command);
         let envs: Vec<_> = command.get_envs().collect();
-        assert!(envs.iter().all(|(name, _)| {
-            *name == "OPENAI_API_KEY" || RUNTIME_ENV.iter().any(|allowed| *name == *allowed)
-        }));
-        assert!(envs.iter().any(|(name, value)| {
-            *name == "OPENAI_API_KEY" && value.is_some_and(|v| v == "test-only-credential")
-        }));
+        assert!(
+            envs.iter()
+                .all(|(name, _)| { *name == "OPENAI_API_KEY" || RUNTIME_ENV.iter().any(|allowed| *name == *allowed) })
+        );
+        assert!(
+            envs.iter().any(|(name, value)| {
+                *name == "OPENAI_API_KEY" && value.is_some_and(|v| v == "test-only-credential")
+            })
+        );
         assert_eq!(command.get_args().count(), 0);
         for key in ["", "contains whitespace", "line\n", "é"] {
             assert!(prepared("openai:gpt-test", key).is_err());
