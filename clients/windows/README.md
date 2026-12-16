@@ -617,3 +617,26 @@ activated by the fixture tests. Added packetization, tail, backpressure,
 interruption generation and terminal overflow tests, plus native denial
 checks. Actual hardware and scheduling/echo behavior still unverified.
 No new dependencies or dependency policy changes.
+
+### Restricted audio-only Realtime adapter
+
+CI 49756070603 passed lint, 82 Windows library tests, native microphone
+arm/decline and narration decline smoke, plus security audits. CI
+49756504803 passed 86 Windows library tests including the four new
+streaming queue tests and the two-turn synthetic Live child. Applied
+2 rustfmt hunks. Other platform jobs may still be queued.
+
+The new desktop_realtime module implements a direct, fixed OpenAI Realtime
+WebSocket route with a validated model identifier, separate explicit
+microphone and playback approvals, TLS hostname validation, no system
+proxy, no redirects or reconnect, session configuration acknowledgment,
+no tools, screens, or planner, 100 ms PCM input packets, 15-second total
+input cap and 60-second session/output caps. Strictly validated output
+PCM and conversational events are returned; provider error details are
+not surfaced. Tests use an in-memory mock provider and a local redirect
+server, never a real account. The native owner/GUI is deliberately not
+wired to this adapter yet; no real provider or microphone request is
+made. Exact model acknowledgment can reject provider aliases; this is a
+fail-closed preview constraint, not a validated compatibility promise.
+No new dependencies. References: OpenAI Realtime conversations and
+websockets 15.0.1 asyncio client implementation.

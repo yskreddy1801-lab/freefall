@@ -281,11 +281,7 @@ pub fn play_local(consent: AudioConsent, pcm: &LocalPcm, stop: impl Fn() -> bool
 /// Persistent local render endpoint. A generation change drops pending
 /// bytes and stops/resets the WASAPI buffer before resuming. Stop closes
 /// the feed. This is a bounded diagnostic primitive, not yet a Live UI.
-pub fn play_stream_local(
-    consent: AudioConsent,
-    feed: &PlaybackFeed,
-    stop: impl Fn() -> bool,
-) -> Result<(), String> {
+pub fn play_stream_local(consent: AudioConsent, feed: &PlaybackFeed, stop: impl Fn() -> bool) -> Result<(), String> {
     if consent != AudioConsent::Approved {
         return Err("streaming audio playback not approved".into());
     }
@@ -389,7 +385,14 @@ mod tests {
         assert!(play_stream_local(AudioConsent::Denied, &feed, || false).is_err());
         assert!(play_stream_local(AudioConsent::Approved, &feed, || true).is_err());
         assert!(
-            stream_record_local(AudioConsent::Denied, Duration::from_secs(1), || false, || false, |_| Ok(())).is_err()
+            stream_record_local(
+                AudioConsent::Denied,
+                Duration::from_secs(1),
+                || false,
+                || false,
+                |_| Ok(())
+            )
+            .is_err()
         );
     }
 
