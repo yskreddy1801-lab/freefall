@@ -442,11 +442,16 @@ fn owned_offline_capture_starts_and_stops_on_worker_thread() {
 
     let python = PathBuf::from(std::env::var("FREEFALL_PYTHON").expect("CI must configure Python"));
     let mut preview = Preview::default();
-    assert!(preview.start_offline_capture(python.clone(), CaptureDecision::Denied).is_err());
+    assert!(
+        preview
+            .start_offline_capture(python.clone(), CaptureDecision::Denied)
+            .is_err()
+    );
     assert!(!preview.is_open());
     // Repeated worker-thread COM and capture teardown, with a real owned
     // authenticated brain. Fake input/AX and offline model only.
-    for _ in 0..2 {
+    for round in 1..=2 {
+        eprintln!("offline capture e2e: starting session {round}");
         preview
             .start_offline_capture(python.clone(), CaptureDecision::Approved)
             .unwrap();
@@ -457,6 +462,7 @@ fn owned_offline_capture_starts_and_stops_on_worker_thread() {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(preview.phase, Phase::Ready, "{}", preview.status);
+        eprintln!("offline capture e2e: first frame ready");
         while preview.submit("zoom in".into()).is_err() {
             preview.poll();
             assert!(Instant::now() < deadline, "submit: {}", preview.status);
@@ -468,6 +474,7 @@ fn owned_offline_capture_starts_and_stops_on_worker_thread() {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(preview.status, "Offline request completed.");
+        eprintln!("offline capture e2e: request complete; stopping");
         preview.stop();
         while preview.is_open() {
             preview.poll();
@@ -475,6 +482,7 @@ fn owned_offline_capture_starts_and_stops_on_worker_thread() {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(preview.phase, Phase::Idle, "{}", preview.status);
+        eprintln!("offline capture e2e: session {round} closed");
     }
     eprintln!("owned offline capture: two sessions completed and stopped");
 }

@@ -272,3 +272,17 @@ desktop and does not export screenshots. It checks deny, first frame,
 request completion and repeated capture shutdown on separate worker threads.
 This is not full provider configuration, private-app picker, production
 consent or acting-mode approval; real external providers remain disabled.
+
+### Repeated capture lifetime investigation
+
+Run 49731361386 passed the existing four interactive tests but the new
+combined worker test exited with STATUS_ACCESS_VIOLATION. The exact crashing
+native call was not identified. The hook monitor previously detached its
+thread and permitted a new session to replace the global sink before the
+old thread exited. The monitor now retains a singleton reservation through
+unhooking, joins on worker teardown, and reports unexpected thread exit as
+loss of the emergency stop. Desktop workers initialize and balance WinRT
+explicitly on their own thread; the existing CLI initialization is unchanged.
+Stage markers in the opt-in E2E identify startup, first frame, task, and
+teardown without printing images, request contents or credentials. These
+are candidate fixes, not proof that the native crash is resolved.

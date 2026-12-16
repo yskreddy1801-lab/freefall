@@ -10,7 +10,7 @@ use std::time::Duration;
 use freefall_client_core::fakes;
 use freefall_client_core::privacy::CaptureScope;
 use freefall_client_core::protocol::Mode;
-use windows::Win32::System::Com::CoUninitialize;
+use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 
 use crate::desktop_session::{CaptureDecision, DesktopSession};
 use crate::desktop_worker::DesktopWorker;
@@ -33,7 +33,9 @@ struct Apartment;
 
 impl Apartment {
     fn enter() -> Result<Self, String> {
-        win::init()?;
+        // SAFETY: initialize the Windows Runtime (and COM) on the worker,
+        // before constructing any WGC, D3D or WIC object. Balanced in Drop.
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| format!("WinRT: {e}"))?;
         Ok(Self)
     }
 }
@@ -42,7 +44,7 @@ impl Drop for Apartment {
     fn drop(&mut self) {
         // SAFETY: this guard is created and destroyed on the same thread,
         // after the session and all its COM-affine backends are destroyed.
-        unsafe { CoUninitialize() };
+        unsafe { RoUninitialize() };
     }
 }
 
@@ -84,10 +86,7 @@ pub fn start(launch: DesktopLaunch, decision: CaptureDecision) -> Result<Desktop
 /// Actual primary-display capture for the local, fixed offline test brain.
 /// Real input, accessibility actions and external model access are excluded
 /// by construction: only the capture backend is replaced.
-pub(crate) fn start_offline_capture(
-    python: PathBuf,
-    decision: CaptureDecision,
-) -> Result<DesktopWorker, String> {
+pub(crate) fn start_offline_capture(python: PathBuf, decision: CaptureDecision) -> Result<DesktopWorker, String> {
     if decision != CaptureDecision::Approved {
         return Err("screen sharing was not approved".into());
     }
@@ -102,15 +101,21 @@ pub(crate) fn start_offline_capture(
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         drop(listener);
+        trace_capture("launching owned brain");
         let owner = OwnedBrain::spawn_offline(&python, port)?;
         let transport = owner.into_transport(STARTUP_BUDGET, cancelled)?;
+        trace_capture("authenticated brain connected");
         if cancelled() {
             return Err("desktop startup cancelled".into());
         }
+        trace_capture("initializing WinRT");
         let apartment = Apartment::enter()?;
+        trace_capture("initializing capture");
         let (mut backends, _) = fakes::backends(None);
         backends.capture = Box::new(win::capture::WinCapture::new(None)?);
+        trace_capture("installing stop hooks");
         let monitor = win::monitor::Monitor::start()?;
+        trace_capture("opening desktop session");
         if cancelled() {
             return Err("desktop startup cancelled".into());
         }
@@ -122,8 +127,15 @@ pub(crate) fn start_offline_capture(
             decision,
             Box::new(move || monitor.drain()),
         )?;
+        trace_capture("session opened");
         Ok((session, apartment))
     })
+}
+
+fn trace_capture(stage: &str) {
+    if std::env::var("FREEFALL_WINDOWS_E2E").as_deref() == Ok("1") {
+        eprintln!("offline capture: {stage}");
+    }
 }
 
 #[cfg(test)]
