@@ -656,3 +656,20 @@ must validate compile and owned duplex regression, then native Live GUI and
 physical audio acceptance. No external provider, real speech model, screen,
 new dependencies or full-duplex acoustic echo cancellation. The five-second
 local device capture limit remains provisional; drivers may delay shutdown.
+
+### Restricted initial Realtime provider foundation
+
+Applied 3 formatting hunks from CI 49763934525. Ubuntu Windows-target
+Rust passed; native Windows regression was still running at review. Added
+separate openai-realtime:MODEL route, exact wss://api.openai.com/v1/realtime
+model query, native Credential Manager selection, isolated env and
+microphone/transcription/charges disclosure. The Python DesktopRealtime
+adapter reuses upstream event parsing, pins TLS CA verification, disables
+proxy discovery and redirects (websockets 15.0.1 process_redirect), waits
+for the selected audio-only session acknowledgement, rejects tools, text,
+images, wrong model, oversized PCM and repeated connections. Fixed 150
+100 ms input chunks; no automatic reconnect. Mock connector and real
+loopback redirect tests require no API keys or external services. This
+adapter is not wired into the native Live window or provider child yet;
+no external microphone transmission is enabled by this commit. Actual
+provider response schema, latency, retention and hardware remain gates.

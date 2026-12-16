@@ -49,7 +49,39 @@ fn route(spec: &str) -> Result<(String, String), String> {
     Ok((endpoint.into(), key.into()))
 }
 
+/// The initial Windows Live route is deliberately distinct from the HTTP
+/// provider catalog. Only a bare model identifier is allowed in the query.
+pub fn live_endpoint(spec: &str) -> Result<String, String> {
+    let (vendor, model) = spec.split_once(':').ok_or("use openai-realtime:model")?;
+    if vendor != "openai-realtime"
+        || !valid_model(model)
+        || !model.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return Err("unsupported Live provider or invalid model".into());
+    }
+    Ok(format!("wss://api.openai.com/v1/realtime?model={model}"))
+}
+
 impl PreparedProvider {
+    /// Only the OpenAI credential, no environment fallback and no proxy
+    /// or endpoint override. This selection does not launch a session.
+    #[cfg(windows)]
+    pub fn from_live_windows_vault(spec: &str) -> Result<Self, String> {
+        let endpoint = live_endpoint(spec)?;
+        let credential = crate::credential_store::read("openai")?;
+        Self::new(spec, endpoint, "OPENAI_API_KEY".into(), credential)
+    }
+
+    pub fn live_disclosure(&self) -> Result<String, String> {
+        if live_endpoint(&self.spec)? != self.endpoint {
+            return Err("selection is not an approved Live route".into());
+        }
+        Ok(format!(
+            "Model: {}. Destination: {}. Microphone audio and transcription are processed by OpenAI; charges and provider retention may apply. Audio-only: no screen or computer actions.",
+            self.spec, self.endpoint
+        ))
+    }
+
     /// Snapshot only the approved vendor's environment credential. This is a
     /// developer-stage mechanism, not a production credential store.
     pub fn from_environment(spec: &str) -> Result<Self, String> {
@@ -152,6 +184,37 @@ mod tests {
         ] {
             assert!(route(spec).is_err(), "{spec:?}");
         }
+    }
+
+    #[test]
+    fn live_selection_is_fixed_and_separate_from_http_routes() {
+        let spec = "openai-realtime:test-model";
+        let endpoint = live_endpoint(spec).unwrap();
+        assert_eq!(endpoint, "wss://api.openai.com/v1/realtime?model=test-model");
+        for invalid in [
+            "openai:test-model",
+            "gemini-live:test-model",
+            "openai-realtime:",
+            "openai-realtime:../model",
+            "openai-realtime:a/b",
+            "openai-realtime:a?x",
+            "openai-realtime:a%26x",
+            "openai-realtime:a:b",
+            "openai-realtime:a..b",
+            "openai-realtime:a\n",
+        ] {
+            assert!(live_endpoint(invalid).is_err());
+        }
+        let p = PreparedProvider::new(spec, endpoint, "OPENAI_API_KEY".into(), "test-only-key".into()).unwrap();
+        let disclosure = p.live_disclosure().unwrap();
+        assert!(disclosure.contains("Microphone audio"));
+        assert!(!disclosure.contains("test-only-key"));
+        assert!(prepared("openai:test-model", "test-only-key").unwrap().live_disclosure().is_err());
+        let mut command = Command::new("python");
+        p.apply_environment(&mut command);
+        assert!(command.get_envs().all(|(name, _)| {
+            name == "OPENAI_API_KEY" || RUNTIME_ENV.iter().any(|allowed| name == *allowed)
+        }));
     }
 
     #[test]

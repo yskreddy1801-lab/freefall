@@ -130,7 +130,9 @@ mod app {
         let mic = approval(
             hwnd,
             if device {
-                w!("Open the default microphone for up to five seconds? PCM goes only to the owned local fake LiveAgent. No screen, cloud, files or real AI. Use headphones.")
+                w!(
+                    "Open the default microphone for up to five seconds? PCM goes only to the owned local fake LiveAgent. No screen, cloud, files or real AI. Use headphones."
+                )
             } else {
                 w!("Run the synthetic local Live fixture? No microphone, speaker, screen or cloud will be accessed.")
             },
@@ -141,13 +143,19 @@ mod app {
             && (!device
                 || approval(
                     hwnd,
-                    w!("Play quiet synthetic response tones through the default speakers? This is a diagnostic, not AI speech. Stop or leaving the window cancels."),
+                    w!(
+                        "Play quiet synthetic response tones through the default speakers? This is a diagnostic, not AI speech. Stop or leaving the window cancels."
+                    ),
                 ));
         let foreground = unsafe { GetForegroundWindow() } == hwnd;
         UI.with_borrow_mut(|ui| {
             ui.prompting = false;
             if mic && speaker && !ui.revoked && !ui.closing && foreground {
-                if ui.session.start(python, device, AudioConsent::Approved, AudioConsent::Approved).is_err() {
+                if ui
+                    .session
+                    .start(python, device, AudioConsent::Approved, AudioConsent::Approved)
+                    .is_err()
+                {
                     ui.session.status = "Could not start Live diagnostic.".into();
                 }
             } else {
