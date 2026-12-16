@@ -21,7 +21,7 @@ from .providers.base import ProviderError
 _PREFIX = "openai-realtime:"
 _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 ENDPOINT = "wss://api.openai.com/v1/realtime"
-MAX_CHUNKS = 150
+MAX_CHUNKS = 3000
 CHUNK_BYTES = 4800
 INSTRUCTIONS = (
     "You are an audio-only conversational assistant. Respond to the user's speech. You have no tools or screen."
