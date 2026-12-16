@@ -517,3 +517,19 @@ overlapping jobs and drops even a successful late result after Stop.
 Mock worker tests require no audio devices. Physical mic/speaker and GUI
 smoke are unvalidated; no push-to-talk hold/release or cloud speech yet.
 The five-second local test duration is provisional. No new dependencies.
+
+### Local press-and-hold audio preview
+
+CI 49748299307 passed 74 Windows library tests, the actual private-cloud
+launch-only capture/metadata/target-exit regression, real-screen launch
+cycles and existing GUI smoke. Applied 5 rustfmt hunks. The new
+local audio preview arms one recording with a default-No consent dialog.
+Hold Space in the foreground preview window to record, release to finish,
+Stop to discard. Repeat keydown cannot start another operation. Losing
+focus/cancel mode or closing stops and discards, and the audio worker
+requires a renewed 750 ms monotonic UI lease (expired lease cannot revive).
+Maximum 15 seconds; short release before startup/first packet returns no
+recording. The separate playback consent remains. Tests exercise successful
+release, denial, cancellation and expired lease without hardware. No global
+hotkey, no file output, no cloud audio. Physical hardware, actual native
+hold UI behavior and speech/live transport still need validation.

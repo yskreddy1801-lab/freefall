@@ -97,8 +97,22 @@ impl Drop for Stream {
 /// the entire recording. No partial sample buffer is returned on error.
 /// The OS may reject access or a device may disappear; never auto-switch.
 pub fn record_local(consent: AudioConsent, duration: Duration, stop: impl Fn() -> bool) -> Result<LocalPcm, String> {
+    record_until_release(consent, duration, stop, || false)
+}
+
+/// Release is a successful finish, distinct from cancellation. A release
+/// before startup or before the first packet returns no recording.
+pub fn record_until_release(
+    consent: AudioConsent,
+    duration: Duration,
+    stop: impl Fn() -> bool,
+    released: impl Fn() -> bool,
+) -> Result<LocalPcm, String> {
     let wanted = recording_bytes(consent, duration)?;
     cancelled(&stop)?;
+    if released() {
+        return Err("push-to-talk released before recording started".into());
+    }
     let _apartment = Apartment::enter()?;
     let stream = Stream(open(eCapture)?);
     // SAFETY: the shared capture stream was initialized on this thread.
@@ -106,11 +120,17 @@ pub fn record_local(consent: AudioConsent, duration: Duration, stop: impl Fn() -
         unsafe { stream.0.GetService() }.map_err(|_| "microphone service unavailable")?;
     let capacity = unsafe { stream.0.GetBufferSize() }.map_err(|_| "microphone buffer unavailable")?;
     cancelled(&stop)?;
+    if released() {
+        return Err("push-to-talk released before recording started".into());
+    }
     unsafe { stream.0.Start() }.map_err(|_| "microphone start failed")?;
     let mut pcm = Vec::with_capacity(wanted);
     let deadline = Instant::now() + duration + STALL;
     while pcm.len() < wanted {
         cancelled(&stop)?;
+        if released() {
+            break;
+        }
         if Instant::now() >= deadline {
             return Err("microphone recording timed out".into());
         }
@@ -223,6 +243,9 @@ mod tests {
     fn denial_and_cancellation_precede_device_access() {
         assert!(record_local(AudioConsent::Denied, Duration::from_secs(1), || false).is_err());
         assert!(record_local(AudioConsent::Approved, Duration::from_secs(1), || true).is_err());
+        assert!(
+            record_until_release(AudioConsent::Approved, Duration::from_secs(1), || false, || true).is_err()
+        );
         let pcm = LocalPcm::new(vec![0; 4800]).unwrap();
         assert!(play_local(AudioConsent::Denied, &pcm, || false).is_err());
         assert!(play_local(AudioConsent::Approved, &pcm, || true).is_err());

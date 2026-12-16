@@ -20,17 +20,17 @@ mod app {
     use std::cell::RefCell;
 
     use freefall_windows::audio::AudioConsent;
-    use freefall_windows::audio_preview::Preview;
+    use freefall_windows::audio_preview::{Phase, Preview};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, VK_SPACE};
     use windows::Win32::UI::WindowsAndMessaging::{
-        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetDlgItem,
-        GetMessageW, HMENU, IDC_ARROW, IDYES, KillTimer, LoadCursorW, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO,
-        MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW, SetTimer, SetWindowTextW, ShowWindow,
-        TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW,
-        WS_CAPTION, WS_CHILD, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetDlgItem, GetForegroundWindow,
+        GetMessageW, HMENU, IDC_ARROW, IDYES, KillTimer, LoadCursorW, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG,
+        MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CANCELMODE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_KEYDOWN, WM_KEYUP, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD,
+        WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
 
@@ -44,6 +44,8 @@ mod app {
         preview: Preview,
         prompting: bool,
         closing: bool,
+        armed: bool,
+        held: bool,
     }
 
     thread_local! {
@@ -52,8 +54,13 @@ mod app {
 
     fn render(hwnd: HWND) {
         let (record, play, status) = UI.with_borrow(|ui| {
-            let allowed = !ui.closing && !ui.prompting && !ui.preview.is_busy();
-            (allowed, allowed && ui.preview.has_recording(), ui.preview.status)
+            let allowed = !ui.closing && !ui.prompting && !ui.held && !ui.preview.is_busy();
+            let status = if ui.armed && !ui.held && !ui.preview.is_busy() {
+                "Armed. Hold Space in this window to record; release to finish."
+            } else {
+                ui.preview.status
+            };
+            (allowed && !ui.armed, allowed && !ui.armed && ui.preview.has_recording(), status)
         });
         // SAFETY: all controls belong to this window and thread.
         unsafe {
@@ -69,9 +76,15 @@ mod app {
         }
     }
 
+    fn discard(ui: &mut Ui) {
+        ui.armed = false;
+        ui.held = false;
+        ui.preview.stop();
+    }
+
     fn command(hwnd: HWND, id: i32) {
         if id == STOP {
-            UI.with_borrow_mut(|ui| ui.preview.stop());
+            UI.with_borrow_mut(discard);
             render(hwnd);
             return;
         }
@@ -79,7 +92,13 @@ mod app {
             return;
         }
         let allowed = UI.with_borrow_mut(|ui| {
-            if ui.closing || ui.prompting || ui.preview.is_busy() || (id == PLAY && !ui.preview.has_recording()) {
+            if ui.closing
+                || ui.prompting
+                || ui.armed
+                || ui.held
+                || ui.preview.is_busy()
+                || (id == PLAY && !ui.preview.has_recording())
+            {
                 return false;
             }
             ui.prompting = true;
@@ -90,9 +109,13 @@ mod app {
         }
         render(hwnd);
         let text = if id == RECORD {
-            w!("Record the default microphone for up to five seconds? Audio stays in memory on this computer. No screen, files, or cloud. Stop discards the recording.")
+            w!(
+                "Arm local push-to-talk? Hold Space in this window to record the default microphone for up to 15 seconds; release to finish. Losing focus cancels. Audio stays in memory, never sent to cloud or files. Stop discards."
+            )
         } else {
-            w!("Play the local recording through the default speakers? Audio may be audible to nearby people. Stop cancels and discards.")
+            w!(
+                "Play the local recording through the default speakers? Audio may be audible to nearby people. Stop cancels and discards."
+            )
         };
         // SAFETY: owned native modal dialog, default No.
         let approved = unsafe {
@@ -106,17 +129,46 @@ mod app {
         UI.with_borrow_mut(|ui| {
             ui.prompting = false;
             if approved && !ui.closing {
-                let result = if id == RECORD {
-                    ui.preview.record(AudioConsent::Approved)
-                } else {
-                    ui.preview.play(AudioConsent::Approved)
-                };
-                if result.is_err() {
+                if id == RECORD {
+                    ui.preview.stop();
+                    ui.armed = true;
+                } else if ui.preview.play(AudioConsent::Approved).is_err() {
                     ui.preview.status = "Audio operation could not start.";
                 }
             }
         });
         render(hwnd);
+    }
+
+    // Window-local key handling only. No global hook and no microphone
+    // activation from the consent dialog itself or a repeated keydown.
+    fn talk_key(hwnd: HWND, msg: &MSG) -> bool {
+        if !matches!(msg.message, WM_KEYDOWN | WM_KEYUP) || msg.wParam.0 != VK_SPACE.0 as usize {
+            return false;
+        }
+        UI.with_borrow_mut(|ui| {
+            if !ui.armed && !ui.held {
+                return false;
+            }
+            if unsafe { GetForegroundWindow() } != hwnd {
+                discard(ui);
+                return true;
+            }
+            if msg.message == WM_KEYDOWN {
+                if ui.armed && !ui.held && (msg.lParam.0 & (1 << 30)) == 0 {
+                    ui.armed = false;
+                    if ui.preview.begin_hold(AudioConsent::Approved).is_ok() {
+                        ui.held = true;
+                    } else {
+                        ui.preview.status = "Push-to-talk could not start.";
+                    }
+                }
+            } else if ui.held {
+                ui.held = false;
+                ui.preview.end_hold();
+            }
+            true
+        })
     }
 
     extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -127,6 +179,11 @@ mod app {
             }
             WM_TIMER => {
                 let close = UI.with_borrow_mut(|ui| {
+                    if (ui.armed || ui.held || ui.preview.phase == Phase::Recording)
+                        && unsafe { GetForegroundWindow() } != hwnd
+                    {
+                        discard(ui);
+                    }
                     ui.preview.poll();
                     ui.closing && !ui.prompting && !ui.preview.is_busy()
                 });
@@ -137,10 +194,26 @@ mod app {
                 }
                 LRESULT(0)
             }
+            WM_ACTIVATE if wp.0 & 0xffff == 0 => {
+                UI.with_borrow_mut(|ui| {
+                    if ui.armed || ui.held || ui.preview.phase == Phase::Recording {
+                        discard(ui);
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_CANCELMODE => {
+                UI.with_borrow_mut(|ui| {
+                    if ui.armed || ui.held || ui.preview.phase == Phase::Recording {
+                        discard(ui);
+                    }
+                });
+                LRESULT(0)
+            }
             WM_CLOSE => {
                 UI.with_borrow_mut(|ui| {
                     ui.closing = true;
-                    ui.preview.stop();
+                    discard(ui);
                 });
                 LRESULT(0)
             }
@@ -186,11 +259,47 @@ mod app {
                 None,
             )?;
             for (class, text, id, x, y, width, height, style) in [
-                (w!("STATIC"), w!("LOCAL ONLY — no screen or provider connection"), 201, 16, 16, 550, 24, 0),
+                (
+                    w!("STATIC"),
+                    w!("LOCAL ONLY — no screen or provider connection"),
+                    201,
+                    16,
+                    16,
+                    550,
+                    24,
+                    0,
+                ),
                 (w!("STATIC"), w!(""), STATUS, 16, 48, 550, 44, 0),
-                (w!("BUTTON"), w!("Record 5 seconds"), RECORD, 16, 100, 170, 34, WS_TABSTOP.0 | BS_PUSHBUTTON as u32),
-                (w!("BUTTON"), w!("Play recording"), PLAY, 198, 100, 170, 34, WS_TABSTOP.0 | BS_PUSHBUTTON as u32),
-                (w!("BUTTON"), w!("Stop / discard"), STOP, 380, 100, 170, 34, WS_TABSTOP.0 | BS_PUSHBUTTON as u32),
+                (
+                    w!("BUTTON"),
+                    w!("Arm push-to-talk"),
+                    RECORD,
+                    16,
+                    100,
+                    170,
+                    34,
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                ),
+                (
+                    w!("BUTTON"),
+                    w!("Play recording"),
+                    PLAY,
+                    198,
+                    100,
+                    170,
+                    34,
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                ),
+                (
+                    w!("BUTTON"),
+                    w!("Stop / discard"),
+                    STOP,
+                    380,
+                    100,
+                    170,
+                    34,
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                ),
             ] {
                 CreateWindowExW(
                     WINDOW_EX_STYLE(0),
@@ -223,6 +332,10 @@ mod app {
                 }
                 if result == 0 {
                     break;
+                }
+                if talk_key(hwnd, &msg) {
+                    render(hwnd);
+                    continue;
                 }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);

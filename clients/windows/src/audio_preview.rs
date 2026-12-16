@@ -1,18 +1,48 @@
 //! Local audio preview lifecycle. Worker owns its recording or playback;
 //! Stop discards it, even if completion races with cancellation.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::JoinHandle;
 #[cfg(any(windows, test))]
 use std::thread;
-use std::time::Duration;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
-use crate::audio::LocalPcm;
 #[cfg(any(windows, test))]
 use crate::audio::AudioConsent;
+use crate::audio::LocalPcm;
 
 pub const TEST_DURATION: Duration = Duration::from_secs(5);
+const HOLD_LEASE: Duration = Duration::from_millis(750);
+
+struct Hold {
+    released: AtomicBool,
+    heartbeat: Mutex<Instant>,
+}
+
+impl Hold {
+    #[cfg(any(windows, test))]
+    fn new() -> Self {
+        Self {
+            released: AtomicBool::new(false),
+            heartbeat: Mutex::new(Instant::now()),
+        }
+    }
+
+    fn alive(&self, renew: bool) -> bool {
+        let Ok(mut last) = self.heartbeat.lock() else {
+            return false;
+        };
+        let now = Instant::now();
+        if now.duration_since(*last) >= HOLD_LEASE {
+            return false;
+        }
+        if renew {
+            *last = now;
+        }
+        true
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -32,6 +62,7 @@ struct Job {
 pub struct Preview {
     job: Option<Job>,
     pcm: Option<LocalPcm>,
+    hold: Option<Arc<Hold>>,
     pub phase: Phase,
     pub status: &'static str,
 }
@@ -41,6 +72,7 @@ impl Default for Preview {
         Self {
             job: None,
             pcm: None,
+            hold: None,
             phase: Phase::Idle,
             status: "Local audio only. No microphone is open.",
         }
@@ -124,7 +156,44 @@ impl Preview {
         })
     }
 
+    #[cfg(any(windows, test))]
+    fn hold_with(
+        &mut self,
+        consent: AudioConsent,
+        record: impl FnOnce(Arc<AtomicBool>, Arc<Hold>) -> Result<LocalPcm, String> + Send + 'static,
+    ) -> Result<(), String> {
+        if consent != AudioConsent::Approved || self.is_busy() {
+            return Err("push-to-talk requires approval and an idle audio worker".into());
+        }
+        let hold = Arc::new(Hold::new());
+        let worker_hold = hold.clone();
+        self.record_with(consent, move |cancel| record(cancel, worker_hold))?;
+        self.hold = Some(hold);
+        self.status = "Recording locally. Release Space to finish; Stop discards.";
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub fn begin_hold(&mut self, consent: AudioConsent) -> Result<(), String> {
+        self.hold_with(consent, move |cancel, hold| {
+            crate::win::audio::record_until_release(
+                consent,
+                crate::audio::MAX_RECORDING,
+                || cancel.load(Ordering::Acquire) || !hold.alive(false),
+                || hold.released.load(Ordering::Acquire),
+            )
+        })
+    }
+
+    pub fn end_hold(&mut self) {
+        if let Some(hold) = &self.hold {
+            hold.released.store(true, Ordering::Release);
+            self.status = "Finishing local recording.";
+        }
+    }
+
     pub fn stop(&mut self) {
+        self.hold = None;
         self.pcm = None;
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Release);
@@ -137,9 +206,13 @@ impl Preview {
     }
 
     pub fn poll(&mut self) {
+        if self.hold.as_ref().is_some_and(|hold| !hold.alive(true)) {
+            self.stop();
+        }
         if !self.job.as_ref().is_some_and(|job| job.thread.is_finished()) {
             return;
         }
+        self.hold = None;
         let job = self.job.take().expect("finished audio worker");
         let cancelled = job.cancel.load(Ordering::Acquire);
         let result = job.thread.join();
@@ -189,7 +262,8 @@ mod tests {
         let mut p = Preview::default();
         assert!(p.record_with(AudioConsent::Denied, |_| panic!("denied")).is_err());
         assert!(p.play_with(AudioConsent::Approved, |_, _| panic!("empty")).is_err());
-        p.record_with(AudioConsent::Approved, |_| LocalPcm::new(vec![0; 4800])).unwrap();
+        p.record_with(AudioConsent::Approved, |_| LocalPcm::new(vec![0; 4800]))
+            .unwrap();
         finish(&mut p);
         assert_eq!(p.phase, Phase::Recorded);
         assert!(p.play_with(AudioConsent::Denied, |_, _| panic!("denied")).is_err());
@@ -203,6 +277,35 @@ mod tests {
         p.stop();
         assert_eq!(p.phase, Phase::Idle);
         assert!(!p.has_recording());
+    }
+
+    #[test]
+    fn release_finishes_and_stop_discards_held_recording() {
+        let mut p = Preview::default();
+        assert!(p.hold_with(AudioConsent::Denied, |_, _| panic!("denied")).is_err());
+        p.hold_with(AudioConsent::Approved, |cancel, hold| {
+            while !hold.released.load(Ordering::Acquire) {
+                if cancel.load(Ordering::Acquire) {
+                    return Err("cancelled".into());
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            LocalPcm::new(vec![0; 4800])
+        })
+        .unwrap();
+        p.end_hold();
+        finish(&mut p);
+        assert!(p.has_recording());
+        p.stop();
+        assert!(!p.has_recording());
+    }
+
+    #[test]
+    fn expired_hold_lease_cannot_be_revived() {
+        let hold = Hold::new();
+        *hold.heartbeat.lock().unwrap() = Instant::now() - HOLD_LEASE;
+        assert!(!hold.alive(true));
+        assert!(!hold.alive(false));
     }
 
     #[test]
