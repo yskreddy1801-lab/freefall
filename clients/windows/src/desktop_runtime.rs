@@ -159,7 +159,7 @@ pub(crate) fn start_offline_capture(python: PathBuf, decision: CaptureDecision) 
 
 /// Developer-stage cloud path. Only synthetic frames are possible here.
 /// The caller must present the exact prepared disclosure and obtain approval.
-/// Deliberately not wired to the GUI or native capture.
+/// Only the explicitly labeled synthetic GUI mode uses this path.
 pub fn start_cloud_synthetic(
     python: PathBuf,
     provider: crate::desktop_provider::PreparedProvider,
@@ -178,6 +178,9 @@ pub fn start_cloud_synthetic(
         drop(listener);
         let owner = OwnedBrain::spawn_cloud(&python, port, &provider)?;
         let transport = owner.into_transport(STARTUP_BUDGET, cancelled)?;
+        if cancelled() {
+            return Err("desktop startup cancelled".into());
+        }
         let (backends, _) = fakes::backends(None);
         let session = DesktopSession::start(
             transport,
@@ -207,6 +210,49 @@ mod tests {
             port: 8765,
             provider: "fake:demo".into(),
             scope: CaptureScope::FullScreen { display },
+        }
+    }
+
+    #[test]
+    fn cloud_child_authenticates_without_provider_request() {
+        let Ok(python) = std::env::var("FREEFALL_PYTHON") else {
+            eprintln!("skipped: FREEFALL_PYTHON not configured");
+            return;
+        };
+        use crate::desktop_provider::PreparedProvider;
+        assert!(
+            start_cloud_synthetic(
+                PathBuf::from(&python),
+                PreparedProvider::test_selection(),
+                CaptureDecision::Denied,
+            )
+            .is_err()
+        );
+        let mut worker = start_cloud_synthetic(
+            PathBuf::from(python),
+            PreparedProvider::test_selection(),
+            CaptureDecision::Approved,
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let update = worker.try_update().expect("authenticated cloud child");
+            if update.is_some_and(|u| u.frame_available) {
+                break;
+            }
+            assert!(worker.try_finish().is_none(), "cloud worker closed before first frame");
+            assert!(std::time::Instant::now() < deadline, "cloud startup timeout");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // No text submission: this real child test must never call a vendor.
+        worker.request_stop();
+        loop {
+            if let Some(result) = worker.try_finish() {
+                result.unwrap();
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "cloud stop timeout");
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 

@@ -73,6 +73,13 @@ impl PreparedProvider {
         })
     }
 
+    #[cfg(all(test, windows))]
+    pub(crate) fn test_selection() -> Self {
+        let spec = "openai:test-model";
+        let (endpoint, name) = route(spec).unwrap();
+        Self::new(spec, endpoint, name, "test-only-credential".into()).unwrap()
+    }
+
     pub fn spec(&self) -> &str {
         &self.spec
     }

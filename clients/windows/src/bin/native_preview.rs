@@ -10,16 +10,20 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let (python, capture) = match args.as_slice() {
-        [] => (None, false),
-        [flag, path] if flag == "--offline-brain" => (Some(std::path::PathBuf::from(path)), false),
-        [flag, path] if flag == "--offline-capture" => (Some(std::path::PathBuf::from(path)), true),
+    let (python, capture, cloud) = match args.as_slice() {
+        [] => (None, false, None),
+        [flag, path] if flag == "--offline-brain" => (Some(std::path::PathBuf::from(path)), false, None),
+        [flag, path] if flag == "--offline-capture" => (Some(std::path::PathBuf::from(path)), true, None),
+        [flag, path, spec] if flag == "--cloud-synthetic" && spec.to_str().is_some() => {
+            (Some(std::path::PathBuf::from(path)), false, spec.to_str().map(str::to_owned))
+        }
         _ => {
             eprintln!("usage: freefall-native-preview [--offline-brain|--offline-capture ABSOLUTE_PYTHON]");
+            eprintln!("       freefall-native-preview --cloud-synthetic ABSOLUTE_PYTHON VENDOR:MODEL");
             std::process::exit(2);
         }
     };
-    if let Err(error) = app::run(python, capture) {
+    if let Err(error) = app::run(python, capture, cloud) {
         eprintln!("native preview: {error}");
         std::process::exit(1);
     }
@@ -31,6 +35,7 @@ mod app {
     use std::path::PathBuf;
 
     use freefall_windows::desktop_preview::{Phase, Preview};
+    use freefall_windows::desktop_provider::PreparedProvider;
     use freefall_windows::desktop_session::CaptureDecision;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
@@ -60,6 +65,8 @@ mod app {
         closing: bool,
         offline_python: Option<PathBuf>,
         capture: bool,
+        cloud: Option<String>,
+        prompting: bool,
     }
 
     thread_local! {
@@ -107,7 +114,7 @@ mod app {
         let (start, stop, send, status, reply) = UI.with_borrow(|ui| {
             let p = &ui.preview;
             (
-                !ui.closing && !p.is_open(),
+                !ui.closing && !ui.prompting && !p.is_open(),
                 !ui.closing && matches!(p.phase, Phase::Starting | Phase::Ready),
                 !ui.closing && p.phase == Phase::Ready && !p.busy,
                 p.status.clone(),
@@ -125,8 +132,38 @@ mod app {
     fn command(hwnd: HWND, id: i32) {
         let result = match id {
             START => {
-                let (python, capture) = UI.with_borrow(|ui| (ui.offline_python.clone(), ui.capture));
-                let disclosure = if capture {
+                let selection = UI.with_borrow_mut(|ui| {
+                    if ui.closing || ui.prompting || ui.preview.is_open() {
+                        return None;
+                    }
+                    ui.prompting = true;
+                    Some((ui.offline_python.clone(), ui.capture, ui.cloud.clone()))
+                });
+                let Some((python, capture, cloud)) = selection else {
+                    return;
+                };
+                let prepared = match cloud.as_deref().map(PreparedProvider::from_environment).transpose() {
+                    Ok(p) => p,
+                    Err(error) => {
+                        UI.with_borrow_mut(|ui| {
+                            ui.prompting = false;
+                            ui.preview.status = error;
+                        });
+                        render(hwnd);
+                        return;
+                    }
+                };
+                let cloud_text: Vec<u16>;
+                let disclosure = if let Some(provider) = &prepared {
+                    cloud_text = format!(
+                        "{} Only synthetic fixture images and your typed requests are sent. No actual screen or microphone is captured. Provider charges and retention may apply. Start?",
+                        provider.disclosure()
+                    )
+                    .encode_utf16()
+                    .chain(Some(0))
+                    .collect();
+                    PCWSTR(cloud_text.as_ptr())
+                } else if capture {
                     w!(
                         "Share the entire primary display (including visible private information) with the local offline test brain until Stop or Close? Frames go to the trusted local Python process only, with no external model, audio, or real input. Windows shows a capture border. Press Esc twice to stop; elevated windows may block that shortcut, so use Stop or Close. Start sharing?"
                     )
@@ -148,13 +185,24 @@ mod app {
                         MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
                     ) == IDYES
                 };
-                if !approved {
+                let allowed = UI.with_borrow_mut(|ui| {
+                    ui.prompting = false;
+                    approved && !ui.closing && !ui.preview.is_open()
+                });
+                if !allowed {
+                    render(hwnd);
                     return;
                 }
-                UI.with_borrow_mut(|ui| match python {
-                    Some(path) if capture => ui.preview.start_offline_capture(path, CaptureDecision::Approved),
-                    Some(path) => ui.preview.start_offline(path, true),
-                    None => ui.preview.start(true),
+                UI.with_borrow_mut(|ui| match (python, prepared) {
+                    (Some(path), Some(provider)) => {
+                        ui.preview.start_cloud_synthetic(path, provider, CaptureDecision::Approved)
+                    }
+                    (Some(path), None) if capture => {
+                        ui.preview.start_offline_capture(path, CaptureDecision::Approved)
+                    }
+                    (Some(path), None) => ui.preview.start_offline(path, true),
+                    (None, None) => ui.preview.start(true),
+                    (None, Some(_)) => Err("trusted Python executable required".into()),
                 })
             }
             STOP => {
@@ -248,11 +296,13 @@ mod app {
         }
     }
 
-    pub fn run(python: Option<PathBuf>, capture: bool) -> windows::core::Result<()> {
+    pub fn run(python: Option<PathBuf>, capture: bool, cloud: Option<String>) -> windows::core::Result<()> {
         let offline = python.is_some();
+        let cloud_mode = cloud.is_some();
         UI.with_borrow_mut(|ui| {
             ui.offline_python = python;
             ui.capture = capture;
+            ui.cloud = cloud;
         });
         if capture {
             // SAFETY: before creating any window, align capture coordinates
@@ -291,7 +341,9 @@ mod app {
             child(
                 hwnd,
                 w!("STATIC"),
-                if capture {
+                if cloud_mode {
+                    w!("CLOUD TEST — typed requests and synthetic images only")
+                } else if capture {
                     w!("REAL PRIMARY DISPLAY — local offline brain only; Stop to end sharing")
                 } else if offline {
                     w!("OFFLINE BRAIN — synthetic frames, no real screen or audio")

@@ -40,8 +40,7 @@ def test_exact_destination_and_stream(monkeypatch, tmp_path, vendor):
 
     async def collect():
         return [
-            token
-            async for token in provider.stream([Message("user", "test")], images=[Frame(b"synthetic", 1, 1, 0)])
+            token async for token in provider.stream([Message("user", "test")], images=[Frame(b"synthetic", 1, 1, 0)])
         ]
 
     assert asyncio.run(collect()) == ["hello"]

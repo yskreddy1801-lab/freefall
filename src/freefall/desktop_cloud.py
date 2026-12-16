@@ -1,7 +1,7 @@
 """Authenticated single-session desktop cloud server, synthetic launch only.
 
 No MCP endpoint, no user config, no audio/live, no provider override events.
-Real capture and GUI integration are deliberately not wired to this module.
+Real capture is deliberately not wired to this module.
 """
 
 import argparse
@@ -15,7 +15,7 @@ import tempfile
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from .desktop_provider import prepare
+from .desktop_provider import prepare, resolve
 from .server import Hub
 from .server.session import Session
 
@@ -105,12 +105,14 @@ class DesktopHub(Hub):
             await session.close()
 
 
-async def run(port, token, spec):
+async def run(port, token, spec, endpoint):
     logger = logging.getLogger("freefall.desktop.cloud")
     logger.setLevel(logging.WARNING)
     logger.propagate = False
     logger.addHandler(logging.NullHandler())
     with tempfile.TemporaryDirectory(prefix="freefall-cloud-") as directory:
+        if resolve(spec).endpoint != endpoint:
+            raise ValueError("approved endpoint changed")
         cfg = prepare(spec, directory)
         hub = DesktopHub(cfg, token)
         async with serve(
@@ -129,11 +131,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--provider", required=True)
+    parser.add_argument("--endpoint", required=True)
     args = parser.parse_args()
     token = os.environ.pop("FREEFALL_DESKTOP_SESSION_TOKEN", "")
     if not 1 <= args.port <= 65535 or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
         return 2
-    asyncio.run(run(args.port, token, args.provider))
+    asyncio.run(run(args.port, token, args.provider, args.endpoint))
     return 0
 
 

@@ -24,6 +24,7 @@ pub enum Phase {
 pub struct Preview {
     worker: Option<DesktopWorker>,
     offline: bool,
+    cloud: bool,
     pub phase: Phase,
     pub busy: bool,
     pub status: String,
@@ -35,6 +36,7 @@ impl Default for Preview {
         Self {
             worker: None,
             offline: false,
+            cloud: false,
             phase: Phase::Idle,
             busy: false,
             status: "Start a simulated session.".into(),
@@ -182,9 +184,27 @@ impl Preview {
         Ok(())
     }
 
+    #[cfg(windows)]
+    pub fn start_cloud_synthetic(
+        &mut self,
+        python: std::path::PathBuf,
+        provider: crate::desktop_provider::PreparedProvider,
+        decision: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_cloud_synthetic(python, provider, decision)?;
+        self.install(worker, true);
+        self.cloud = true;
+        self.status = "Opening authenticated cloud test brain.".into();
+        Ok(())
+    }
+
     fn install(&mut self, worker: DesktopWorker, offline: bool) {
         self.worker = Some(worker);
         self.offline = offline;
+        self.cloud = false;
         self.phase = Phase::Starting;
         self.busy = false;
         self.status = if offline {
@@ -202,7 +222,9 @@ impl Preview {
         }
         self.worker.as_ref().ok_or("no session")?.submit_text(text)?;
         self.busy = true;
-        self.status = if self.offline {
+        self.status = if self.cloud {
+            "Waiting for cloud response."
+        } else if self.offline {
             "Waiting for offline brain."
         } else {
             "Waiting for simulated response."
@@ -216,7 +238,9 @@ impl Preview {
             worker.request_stop();
             self.phase = Phase::Stopping;
             self.busy = false;
-            self.status = if self.offline {
+            self.status = if self.cloud {
+                "Closing cloud session."
+            } else if self.offline {
                 "Closing offline session."
             } else {
                 "Closing simulated session."
@@ -246,7 +270,9 @@ impl Preview {
             }
             if self.phase == Phase::Starting && update.frame_available {
                 self.phase = Phase::Ready;
-                self.status = if self.offline {
+                self.status = if self.cloud {
+                    "Cloud test ready. Only synthetic images are used."
+                } else if self.offline {
                     "Offline brain ready."
                 } else {
                     "Simulated session ready."
@@ -257,7 +283,9 @@ impl Preview {
                 Some(BrainEvent::Say(say)) => self.reply = say.text.chars().take(4096).collect(),
                 Some(BrainEvent::TaskUpdated(task)) if task.state == "done" => {
                     self.busy = false;
-                    self.status = if self.offline {
+                    self.status = if self.cloud {
+                        "Cloud request completed."
+                    } else if self.offline {
                         "Offline request completed."
                     } else {
                         "Simulated request completed."
@@ -268,7 +296,12 @@ impl Preview {
                     worker.request_stop();
                     self.phase = Phase::Stopping;
                     self.busy = false;
-                    self.status = "Offline brain reported an error; closing.".into();
+                    self.status = if self.cloud {
+                        "Cloud brain reported an error; closing."
+                    } else {
+                        "Offline brain reported an error; closing."
+                    }
+                    .into();
                 }
                 _ => {}
             }

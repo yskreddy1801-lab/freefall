@@ -122,6 +122,8 @@ impl BrainProcess {
             .arg(port.to_string())
             .arg("--provider")
             .arg(provider.spec())
+            .arg("--endpoint")
+            .arg(provider.endpoint())
             .env("FREEFALL_DESKTOP_SESSION_TOKEN", token)
             .current_dir(python.parent().expect("absolute executable has a parent"))
             .stdin(Stdio::piped())

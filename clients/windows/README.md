@@ -352,3 +352,20 @@ formats, redirect refusal, model substitution and event rejection. No
 actual provider calls in CI. The server and transport integration remain
 subject to fresh CI; native consent, real cloud media and secure storage
 are still gated. This is not OS-level egress sandboxing.
+
+### Native synthetic cloud preview (development only)
+
+Run 49737577986 passed the functional and security jobs; one Python format
+hunk is corrected here. The new --cloud-synthetic ABSOLUTE_PYTHON VENDOR:MODEL
+mode presents the exact provider disclosure and snapshots the selected
+credential before native approval. The identical selection is consumed by
+the child launch, with the endpoint passed separately and checked against
+the Python catalog before opening the socket. Re-entrant Start commands
+are refused while consent is pending. This mode never invokes native
+capture or input APIs. Typed requests can incur actual provider charges;
+no automatic requests are issued. No API key is put in command arguments.
+The Windows unit test starts the actual authenticated child with a dummy
+credential, checks first synthetic frame readiness and stops without
+submitting a task. It therefore does not intentionally invoke any vendor.
+Live vendor response validation, real cloud capture and secure credential
+persistence remain gated. The consent dialog and launch test await CI.
