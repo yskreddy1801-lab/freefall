@@ -27,6 +27,7 @@ pub mod brain_process;
 #[cfg(windows)]
 mod credential_store;
 pub mod desktop_preview;
+pub mod live_preview;
 pub mod desktop_provider;
 #[cfg(windows)]
 pub mod desktop_runtime;

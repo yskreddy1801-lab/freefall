@@ -78,7 +78,10 @@ impl VoicePreview {
         }
         let job = self.job.take()?;
         let stopped = job.stop.load(Ordering::Acquire);
-        let result = job.thread.join().unwrap_or_else(|_| Err("response narration worker failed".into()));
+        let result = job
+            .thread
+            .join()
+            .unwrap_or_else(|_| Err("response narration worker failed".into()));
         Some(if stopped { Ok(()) } else { result })
     }
 }
@@ -107,7 +110,11 @@ mod tests {
     #[test]
     fn no_overlap_and_stop_is_independent_of_worker() {
         let mut voice = VoicePreview::default();
-        assert!(voice.launch(AudioConsent::Denied, "hello", |_, _| panic!("denied")).is_err());
+        assert!(
+            voice
+                .launch(AudioConsent::Denied, "hello", |_, _| panic!("denied"))
+                .is_err()
+        );
         voice
             .launch(AudioConsent::Approved, "hello", |text, stop| {
                 assert_eq!(text, "hello");
@@ -117,7 +124,11 @@ mod tests {
                 Err("cancelled".into())
             })
             .unwrap();
-        assert!(voice.launch(AudioConsent::Approved, "other", |_, _| panic!("overlap")).is_err());
+        assert!(
+            voice
+                .launch(AudioConsent::Approved, "other", |_, _| panic!("overlap"))
+                .is_err()
+        );
         voice.stop();
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {

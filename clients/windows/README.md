@@ -567,3 +567,20 @@ there is no OS network sandbox. Mock tests validate consent, bounds,
 overlap and cancellation; native pre-device denial tests do not speak.
 Physical voice output and UI acceptance remain unvalidated. Cloud/live
 voice transport, continuous listening and automatic narration remain off.
+
+### Synthetic Live transport diagnostic
+
+CI 49752790744 passed 80 Windows library tests including narration
+consent/cancellation tests and previous private-cloud and speech fixtures.
+Applied 7 rustfmt hunks. New freefall-live-preview --fixture
+ABSOLUTE_PYTHON runs a two-turn, authenticated local LiveAgent exercise.
+The child accepts only fixed synthetic PCM, fixed fake provider and stop;
+no tools, real screen, microphone, external provider or actual playback.
+Uses the real LiveAgent pumps, activity/transcript events and kind-3
+binary voice output. The Rust state machine validates phase, transcript
+size, audio kind/sequence/size, a two-second queue bound and clears
+queued voice on user activity/interruption/stop. The fixture emits a
+scripted interruption on the next utterance, verifies two replies and
+stop acknowledgement. This tests the protocol and buffered audio discard,
+not actual provider barge-in or WASAPI streaming. No new dependencies.
+Physical audio, native Live UI and actual provider transport remain gates.

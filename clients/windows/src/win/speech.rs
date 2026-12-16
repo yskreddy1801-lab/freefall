@@ -58,11 +58,9 @@ pub fn speak_local(consent: AudioConsent, text: &str, cancelled: impl Fn() -> bo
     // SAFETY: NUL-terminated text; explicit non-XML flag, never filename
     // or SSML mode. SAPI owns playback through the installed system voice.
     unsafe {
-        voice.0.Speak(
-            PCWSTR(wide.as_ptr()),
-            (SPF_ASYNC.0 | SPF_IS_NOT_XML.0) as u32,
-            None,
-        )
+        voice
+            .0
+            .Speak(PCWSTR(wide.as_ptr()), (SPF_ASYNC.0 | SPF_IS_NOT_XML.0) as u32, None)
     }
     .map_err(|_| "response narration failed")?;
     // SAFETY: the handle is borrowed from the live voice; never close it.

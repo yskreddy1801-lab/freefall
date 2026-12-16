@@ -163,7 +163,11 @@ mod app {
                     && !ui.voice.is_busy()
                     && approved_text(AudioConsent::Approved, &p.reply).is_ok(),
                 ui.voice.is_busy(),
-                if ui.voice.is_busy() { "Reading response aloud. Stop voice to cancel.".into() } else { p.status.clone() },
+                if ui.voice.is_busy() {
+                    "Reading response aloud. Stop voice to cancel.".into()
+                } else {
+                    p.status.clone()
+                },
                 p.reply.clone(),
             )
         });
@@ -209,14 +213,19 @@ mod app {
         let approved = unsafe {
             MessageBoxW(
                 Some(hwnd),
-                w!("Read the displayed response aloud through the installed Windows system voice? Nearby people may hear it. Stop voice or Stop session cancels. No external TTS service is called by Freefall."),
+                w!(
+                    "Read the displayed response aloud through the installed Windows system voice? Nearby people may hear it. Stop voice or Stop session cancels. No external TTS service is called by Freefall."
+                ),
                 w!("Freefall voice consent"),
                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
             ) == IDYES
         };
         UI.with_borrow_mut(|ui| {
             ui.prompting = false;
-            if approved && !ui.closing && ui.preview.phase == Phase::Ready && !ui.preview.busy
+            if approved
+                && !ui.closing
+                && ui.preview.phase == Phase::Ready
+                && !ui.preview.busy
                 && ui.preview.reply == snapshot
             {
                 ui.voice.speak(AudioConsent::Approved, &snapshot)?;

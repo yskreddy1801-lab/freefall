@@ -128,6 +128,12 @@ impl OwnedBrain {
         Ok(Self { child, token, port })
     }
 
+    pub(crate) fn spawn_live_fixture(python: &Path, port: u16) -> Result<Self, String> {
+        let token = credential()?;
+        let child = BrainProcess::spawn_live_fixture(python, port, &token).map_err(|e| e.to_string())?;
+        Ok(Self { child, token, port })
+    }
+
     pub(crate) fn spawn_cloud(
         python: &Path,
         port: u16,
