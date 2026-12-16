@@ -482,3 +482,22 @@ New opt-in actual fixture/child test runs launch-only, observes repeated
 frames and target exit; no model requests, credentials or frame artifacts.
 Actual vendor responses, private native GUI automation and physical
 machine acceptance remain unvalidated. No new dependencies.
+
+### Local native audio foundation (not wired to capture sessions)
+
+The private cloud branch CI 49747002163 was still running at implementation
+start; Python formatting for the private-app CLI validation is corrected.
+Native audio uses existing windows 0.62.2 with Win32_Media_Audio enabled,
+WASAPI shared-mode default microphone and playback endpoints, requesting
+24 kHz mono PCM16 LE with OS format conversion. No loopback, no files,
+no model requests, no automatic recording. The local API requires explicit
+consent separately for recording and playback, bounds recordings to 15
+seconds (720000 bytes), handles silent packets, rejects discontinuities,
+checks cancellation and bounded elapsed time, releases packets and stops/
+resets the audio stream on owner-thread exit. Hardware/device errors fail
+closed; no endpoint failover. Pure tests verify format, limits, chunking;
+Windows tests verify denial/cancellation before device access. Hardware
+record/play, native push-to-talk UI, streaming and per-provider audio
+consent are not wired or validated. The restricted cloud child continues
+to reject audio. No new crate versions. References: Microsoft WASAPI
+Capturing a Stream and Rendering a Stream, windows-rs 0.62.2 IAudioClient.

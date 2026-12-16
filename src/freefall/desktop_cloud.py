@@ -209,8 +209,11 @@ def main():
     if not 1 <= args.port <= 65535 or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
         return 2
     if args.private_app is not None and (
-        not args.private_app or len(args.private_app) > 128 or not args.private_app.isprintable()
-        or "/" in args.private_app or "\\" in args.private_app
+        not args.private_app
+        or len(args.private_app) > 128
+        or not args.private_app.isprintable()
+        or "/" in args.private_app
+        or "\\" in args.private_app
     ):
         return 2
     asyncio.run(
