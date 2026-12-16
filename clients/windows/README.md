@@ -397,3 +397,21 @@ CREDENTIALW. No new crate versions; enable Credentials on existing pinned
 windows crate. Tests use an isolated session-only dummy entry and delete
 it; live UI-created credential format compatibility and actual vendor
 connectivity remain to be verified. No native capture is enabled for cloud.
+
+### Credential compatibility correction and cloud consent smoke
+
+CI 49741107938 blocked Windows Rust validation and Ubuntu's Windows
+cross-target Clippy on usize::is_multiple_of, stabilized in Rust 1.87
+while the workspace declares a 1.85 minimum. Use modulo instead without
+raising the minimum version or suppressing the lint. Apply the one
+reported credential-store formatting hunk. Credential Manager runtime
+roundtrip was not reached in that run; do not claim it passed.
+
+The native smoke script now has an optional Python path to exercise the
+synthetic cloud GUI with a child-only dummy key. It checks the actual
+consent dialog for model, fixed endpoint, synthetic-only scope, charge
+warning and absence of the dummy credential; decline, approval,
+authenticated child readiness, stop, restart and close. It never sends
+a task or invokes a real model. The existing simulated request/response
+smoke is unchanged. A new Windows CI step runs this mode. Real-screen
+cloud sharing remains disabled until these gates pass.

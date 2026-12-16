@@ -22,7 +22,7 @@ fn target(vendor: &str) -> Result<&'static str, String> {
 // An optional single terminating NUL is accepted; embedded NUL, non-ASCII,
 // whitespace and invalid lengths are refused. No guessing other encodings.
 fn decode(blob: &[u8]) -> Result<OsString, String> {
-    if blob.is_empty() || blob.len() > MAX_BLOB || !blob.len().is_multiple_of(2) {
+    if blob.is_empty() || blob.len() > MAX_BLOB || blob.len() % 2 != 0 {
         return Err("invalid stored provider credential".into());
     }
     let mut chars = blob.chunks_exact(2);
@@ -90,7 +90,10 @@ mod tests {
     #[test]
     fn strict_credential_encoding_and_namespace() {
         assert_eq!(decode(&bytes("test-only-credential")).unwrap(), "test-only-credential");
-        assert_eq!(decode(&bytes("test-only-credential\0")).unwrap(), "test-only-credential");
+        assert_eq!(
+            decode(&bytes("test-only-credential\0")).unwrap(),
+            "test-only-credential"
+        );
         for invalid in ["", "\0", "bad key", "é", "a\0b", "a\0\0"] {
             assert!(decode(&bytes(invalid)).is_err());
         }

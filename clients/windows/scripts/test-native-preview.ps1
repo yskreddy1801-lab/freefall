@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)]
-    [string]$Executable
+    [string]$Executable,
+    [string]$Python
 )
 $ErrorActionPreference = 'Stop'
 
@@ -116,17 +117,39 @@ function Wait-Check([string]$Description, [scriptblock]$Check) {
 
 function Answer-Start([int]$Answer) {
     [FreefallPreviewSmoke]::Command($window, $childPid, 101)
-    Wait-Check 'simulation acknowledgment dialog' {
+    Wait-Check 'native acknowledgment dialog' {
         [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall simulation') -ne [IntPtr]::Zero
     }
     $dialog = [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall simulation')
+    if ($Python) {
+        # Standard MessageBox static text (ID 0xFFFF); inspect only this
+        # process's own dialog, and never print the entire text.
+        $disclosure = [FreefallPreviewSmoke]::Text($dialog, $childPid, 65535)
+        foreach ($required in @('openai:test-model', 'https://api.openai.com/v1/responses', 'synthetic fixture images', 'No actual screen', 'charges')) {
+            if (-not $disclosure.Contains($required)) { throw "Cloud consent missing: $required" }
+        }
+        if ($disclosure.Contains('test-only-credential')) { throw 'Credential exposed in disclosure' }
+    }
     [FreefallPreviewSmoke]::Command($dialog, $childPid, $Answer)
     Wait-Check 'acknowledgment dialog dismissed' {
         [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall simulation') -eq [IntPtr]::Zero
     }
 }
 
-$process = Start-Process -FilePath (Resolve-Path -LiteralPath $Executable).Path -PassThru
+$exePath = (Resolve-Path -LiteralPath $Executable).Path
+if ($Python) {
+    # Only this spawned child's environment is changed. Do not access
+    # actual vault entries or live credentials. No model request is sent.
+    $startInfo = [Diagnostics.ProcessStartInfo]::new($exePath)
+    $startInfo.UseShellExecute = $false
+    $startInfo.ArgumentList.Add('--cloud-synthetic')
+    $startInfo.ArgumentList.Add((Resolve-Path -LiteralPath $Python).Path)
+    $startInfo.ArgumentList.Add('openai:test-model')
+    $startInfo.Environment['OPENAI_API_KEY'] = 'test-only-credential'
+    $process = [Diagnostics.Process]::Start($startInfo)
+} else {
+    $process = Start-Process -FilePath $exePath -PassThru
+}
 $childPid = [uint32]$process.Id
 try {
     Wait-Check 'native preview window' {
@@ -142,6 +165,27 @@ try {
         -not [FreefallPreviewSmoke]::IsWindowEnabled([FreefallPreviewSmoke]::Control($window, $childPid, 104))
     }
     Answer-Start 6
+    if ($Python) {
+        Wait-Check 'authenticated synthetic cloud session ready' {
+            [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Cloud test ready. Only synthetic images are used.' -and
+            [FreefallPreviewSmoke]::IsWindowEnabled([FreefallPreviewSmoke]::Control($window, $childPid, 104))
+        }
+        # Never click Send. This test validates native consent and actual
+        # child startup, not live provider calls or model responses.
+        [FreefallPreviewSmoke]::Command($window, $childPid, 102)
+        Wait-Check 'cloud session stopped' {
+            [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Session closed.'
+        }
+        Answer-Start 6
+        Wait-Check 'second cloud session ready' {
+            [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Cloud test ready. Only synthetic images are used.'
+        }
+        [FreefallPreviewSmoke]::Close($window, $childPid)
+        if (-not $process.WaitForExit(12000)) { throw 'Cloud preview did not close after session stop' }
+        if ($process.ExitCode -ne 0) { throw "Cloud preview exit $($process.ExitCode)" }
+        Write-Host 'Native cloud consent smoke passed: disclosure, decline, approve, stop, restart, close; no provider request.'
+        return
+    }
     Wait-Check 'session ready' {
         [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Simulated session ready.' -and
         [FreefallPreviewSmoke]::IsWindowEnabled([FreefallPreviewSmoke]::Control($window, $childPid, 104))
