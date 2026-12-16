@@ -1,8 +1,7 @@
 """Restricted, audio-only OpenAI Realtime transport for the Windows preview.
 
-This adapter is intentionally not reachable from a desktop launch mode yet.
-The native owner must obtain fresh microphone and playback consent before
-wiring it into an authenticated child. No planner, tools, images, config,
+The owned desktop_realtime_child is the only new caller. No native GUI
+launch mode is enabled yet. No planner, tools, images, config,
 proxy, redirects, automatic reconnect, or provider switching.
 """
 
@@ -95,6 +94,7 @@ def setup_message():
 
 def check_session(session, route):
     audio = session.get("audio", {})
+    vad = audio.get("input", {}).get("turn_detection", {})
     if (
         session.get("type") != "realtime"
         or session.get("model") != route.model
@@ -103,7 +103,9 @@ def check_session(session, route):
         or session.get("output_modalities") != ["audio"]
         or audio.get("input", {}).get("format") != FORMAT
         or audio.get("output", {}).get("format") != FORMAT
-        or audio.get("input", {}).get("turn_detection", {}).get("type") != "server_vad"
+        or vad.get("type") != "server_vad"
+        or vad.get("create_response") is not True
+        or vad.get("interrupt_response") is not True
     ):
         raise LiveTransportError("provider did not acknowledge the approved session")
 
@@ -197,9 +199,9 @@ class AudioConnection:
 async def open_audio(route, credential, *, microphone_approved=False, playback_approved=False):
     if microphone_approved is not True or playback_approved is not True:
         raise LiveTransportError("separate microphone and playback approval required")
-    if not isinstance(route, LiveRoute) or not credential or len(credential) > 4096:
+    if not isinstance(route, LiveRoute) or not isinstance(credential, str) or not credential:
         raise LiveTransportError("invalid realtime selection")
-    if not isinstance(credential, str) or any(not 33 <= ord(c) <= 126 for c in credential):
+    if len(credential) > 4096 or any(not 33 <= ord(c) <= 126 for c in credential):
         raise LiveTransportError("invalid realtime credential")
     logger = logging.getLogger("freefall.desktop.realtime")
     logger.setLevel(logging.WARNING)

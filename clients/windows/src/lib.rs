@@ -43,6 +43,8 @@ pub mod live_preview;
 pub mod owned_brain;
 #[cfg(windows)]
 pub mod private_apps;
+#[cfg(windows)]
+pub mod realtime_session;
 pub mod uia;
 pub mod voice_preview;
 pub mod winlist;

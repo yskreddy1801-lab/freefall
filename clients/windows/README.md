@@ -640,3 +640,21 @@ made. Exact model acknowledgment can reject provider aliases; this is a
 fail-closed preview constraint, not a validated compatibility promise.
 No new dependencies. References: OpenAI Realtime conversations and
 websockets 15.0.1 asyncio client implementation.
+
+### Owned Realtime bridge
+
+CI 49757253662 passed Ubuntu Python and Rust; the reported Python test
+formatting issue is corrected. Other jobs were still running at check.
+New desktop_realtime_child is a one-use authenticated audio-only bridge:
+separate exact approval fields, fixed model, strict kind-2 sequence and
+byte cap, kind-3 output, transcript/activity/turn events, concurrent pumps
+cancelled before stop acknowledgment. No screen, planner, text injection,
+MCP or tool events. Native RealtimeSession uses the existing PID-verified
+loopback ownership and a distinct PreparedRealtime vault selection with
+Realtime endpoint disclosure, not the Responses endpoint disclosure.
+Native caller must supply both approvals; queue is cleared on interruption
+and shutdown. Tests exercise the actual fixture child, unauthorized
+handshake, malformed input, two turns and stop without devices or cloud.
+The native GUI and microphone/playback wiring are deliberately not yet
+connected. Provider response-ID-aware stale-audio filtering and real
+hardware/provider acceptance are outstanding. No dependency changes.

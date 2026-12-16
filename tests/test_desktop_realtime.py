@@ -64,9 +64,7 @@ def test_mock_handshake_pcm_and_events(monkeypatch):
     monkeypatch.setattr(rt, "NoRedirect", Connector)
 
     async def exercise():
-        async with rt.open_audio(
-            route, "test-only-key", microphone_approved=True, playback_approved=True
-        ) as conn:
+        async with rt.open_audio(route, "test-only-key", microphone_approved=True, playback_approved=True) as conn:
             await conn.send_audio(pcm)
             assert (await conn.receive()).active
             assert not (await conn.receive()).active
