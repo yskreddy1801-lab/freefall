@@ -133,9 +133,13 @@ pub fn stream_capture(
     }
     let mut chunker = Chunker::default();
     let mut emit = emit;
-    capture_packets(wanted, duration, stop, || false, |packet| {
-        chunker.feed(packet, &mut emit)
-    })
+    capture_packets(
+        wanted,
+        duration,
+        stop,
+        || false,
+        |packet| chunker.feed(packet, &mut emit),
+    )
 }
 
 fn capture_packets(
@@ -310,10 +314,10 @@ pub fn stream_playback(
     let mut packet = Vec::new();
     let mut offset = 0usize;
     while Instant::now() < deadline {
-        cancelled(&stop)?;
         let Some(current) = queue.generation()? else {
             return Ok(());
         };
+        cancelled(&stop)?;
         if current != epoch {
             if started {
                 unsafe { stream.0.Stop() }.map_err(|_| "stream interruption stop failed")?;
@@ -333,7 +337,9 @@ pub fn stream_playback(
             offset = 0;
         }
         let padding = unsafe { stream.0.GetCurrentPadding() }.map_err(|_| "stream render padding unavailable")?;
-        let free = capacity.checked_sub(padding).ok_or("invalid streaming render padding")?;
+        let free = capacity
+            .checked_sub(padding)
+            .ok_or("invalid streaming render padding")?;
         let frames = free.min(((packet.len() - offset) / 2) as u32);
         if frames == 0 {
             std::thread::sleep(POLL);
@@ -377,8 +383,24 @@ mod tests {
         let pcm = LocalPcm::new(vec![0; 4800]).unwrap();
         assert!(play_local(AudioConsent::Denied, &pcm, || false).is_err());
         assert!(play_local(AudioConsent::Approved, &pcm, || true).is_err());
-        assert!(stream_capture(AudioConsent::Denied, Duration::from_secs(1), || false, |_| panic!("denied")).is_err());
-        assert!(stream_capture(AudioConsent::Approved, Duration::from_secs(1), || true, |_| panic!("cancelled")).is_err());
+        assert!(
+            stream_capture(
+                AudioConsent::Denied,
+                Duration::from_secs(1),
+                || false,
+                |_| panic!("denied")
+            )
+            .is_err()
+        );
+        assert!(
+            stream_capture(
+                AudioConsent::Approved,
+                Duration::from_secs(1),
+                || true,
+                |_| panic!("cancelled")
+            )
+            .is_err()
+        );
         let queue = PlaybackQueue::default();
         assert!(stream_playback(AudioConsent::Denied, &queue, Duration::from_secs(1), || false).is_err());
         assert!(stream_playback(AudioConsent::Approved, &queue, Duration::from_secs(1), || true).is_err());

@@ -619,3 +619,22 @@ Mock tests cover chunk ordering, epoch invalidation and terminal overflow;
 physical audio latency, driver stalls, actual interruption and duplex
 integration with LiveAgent remain unvalidated. The diagnostic uses
 separate devices, not yet a full conversational Live client.
+
+### Bounded local duplex Live diagnostic
+
+CI 49760342207 passed 85 Windows library tests, native consent smoke,
+Python and audit checks. Applied 6 rustfmt hunks. New local duplex
+mode runs the two WASAPI workers around one PID-verified owned LiveAgent.
+--local-duplex ABSOLUTE_PYTHON requires distinct microphone and speaker
+approvals; five seconds of mic input, quiet fake response tones, no
+screen, external provider, files or model. Use headphones (no acoustic
+echo cancellation). The explicit child --local-device flag permits only
+100 ms PCM chunks, still fixed fake provider and bounded sequence; the
+original fixture remains synthetic-only. Input queue max five chunks;
+backpressure faults. Output generation changes flush the native queue;
+stop closes audio queues before acknowledgement, closes transport and
+joins workers. The same pump is exercised with simulated capture/render
+and the real owned Python child. No hardware opened by CI. Local device
+acceptance, GUI Start/Stop, provider credentials/routing, real AI audio,
+AEC and unbounded-duration product sessions are not complete. Driver
+calls may delay shutdown. Ctrl+C exits the console diagnostic.

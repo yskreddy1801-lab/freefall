@@ -24,9 +24,29 @@ fn main() {
         return;
     }
     let [flag, python] = args.as_slice() else {
-        eprintln!("usage: freefall-live-preview --fixture ABSOLUTE_PYTHON | --local-mic | --local-speaker");
+        eprintln!("usage: freefall-live-preview --fixture ABSOLUTE_PYTHON | --local-duplex ABSOLUTE_PYTHON | --local-mic | --local-speaker");
         std::process::exit(2);
     };
+    if flag == "--local-duplex" {
+        let result = (|| {
+            approve("Open the default microphone for five seconds and send audio to the owned local fake LiveAgent? No cloud, screen or files. Use headphones to avoid feedback.")?;
+            approve("Play the fake agent's quiet diagnostic tones on the default speakers? This is not real AI speech. Ctrl+C exits.")?;
+            freefall_windows::duplex_live::run_local_device(
+                std::path::Path::new(python),
+                freefall_windows::audio::AudioConsent::Approved,
+                freefall_windows::audio::AudioConsent::Approved,
+                || false,
+            )
+        })();
+        match result {
+            Ok(p) => println!("Local duplex diagnostic completed: {} replies, {} voice packets.", p.final_replies, p.voice_frames),
+            Err(error) => {
+                eprintln!("Local duplex diagnostic: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if flag != "--fixture" {
         eprintln!("only the synthetic Live fixture is enabled");
         std::process::exit(2);
@@ -47,7 +67,9 @@ fn main() {
 fn approve(disclosure: &str) -> Result<(), String> {
     println!("{disclosure} Type YES to approve; anything else cancels.");
     let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer).map_err(|_| "consent input failed")?;
+    std::io::stdin()
+        .read_line(&mut answer)
+        .map_err(|_| "consent input failed")?;
     if answer.trim() != "YES" {
         return Err("device diagnostic not approved".into());
     }
@@ -60,15 +82,22 @@ fn local_mic() -> Result<(), String> {
     use freefall_windows::win::audio::stream_capture;
     use std::time::Duration;
 
-    approve("Open the default microphone for five seconds? Samples are discarded immediately, only the chunk count is printed. No files, screen, speaker or network. Ctrl+C exits.")?;
+    approve(
+        "Open the default microphone for five seconds? Samples are discarded immediately, only the chunk count is printed. No files, screen, speaker or network. Ctrl+C exits.",
+    )?;
     let mut count = 0usize;
-    stream_capture(AudioConsent::Approved, Duration::from_secs(5), || false, |pcm| {
-        if pcm.len() != 4800 {
-            return Err("unexpected microphone chunk size".into());
-        }
-        count += 1;
-        Ok(())
-    })?;
+    stream_capture(
+        AudioConsent::Approved,
+        Duration::from_secs(5),
+        || false,
+        |pcm| {
+            if pcm.len() != 4800 {
+                return Err("unexpected microphone chunk size".into());
+            }
+            count += 1;
+            Ok(())
+        },
+    )?;
     if count != 50 {
         return Err("unexpected microphone chunk count".into());
     }
@@ -84,7 +113,9 @@ fn local_speaker() -> Result<(), String> {
     use std::sync::Arc;
     use std::time::Duration;
 
-    approve("Play two quiet synthetic tones with an interruption between them? No microphone, files, screen or network. Ctrl+C exits.")?;
+    approve(
+        "Play two quiet synthetic tones with an interruption between them? No microphone, files, screen or network. Ctrl+C exits.",
+    )?;
     let queue = Arc::new(PlaybackQueue::default());
     let worker_queue = queue.clone();
     let worker = std::thread::spawn(move || {

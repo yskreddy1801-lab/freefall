@@ -32,3 +32,18 @@ def test_live_fixture_fixed_provider_and_synthetic_media():
     assert g.accept(event("live.stop", {})) == "stop"
     with pytest.raises(ValueError):
         g.accept(event("live.start", {"provider": SPEC, "speak": True}))
+
+
+def test_device_gate_is_explicit_and_still_bounded():
+    pcm = b"\x01\x00" * 2400
+    fixture = LiveInput()
+    device = LiveInput(local_device=True)
+    for gate in (fixture, device):
+        gate.accept(event("live.start", {"provider": SPEC, "speak": True}))
+    with pytest.raises(ValueError):
+        fixture.accept(HEADER.pack(2, 0.1, 1) + pcm)
+    assert device.accept(HEADER.pack(2, 0.1, 1) + pcm) == "audio"
+    with pytest.raises(ValueError):
+        device.accept(HEADER.pack(2, 0.2, 2) + pcm[:-2])
+    with pytest.raises(ValueError):
+        device.accept(HEADER.pack(1, 0.2, 2) + pcm)

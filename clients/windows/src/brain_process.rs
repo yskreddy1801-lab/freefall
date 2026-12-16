@@ -86,6 +86,17 @@ impl BrainProcess {
     }
 
     #[cfg(windows)]
+    pub(crate) fn spawn_live_device(python: &Path, port: u16, token: &str) -> io::Result<Self> {
+        Self::spawn_local(
+            python,
+            port,
+            token,
+            "freefall.desktop_live_fixture",
+            Some("--local-device"),
+        )
+    }
+
+    #[cfg(windows)]
     fn spawn_local(python: &Path, port: u16, token: &str, module: &str, flag: Option<&str>) -> io::Result<Self> {
         if !python.is_absolute() || !python.is_file() || port == 0 {
             return Err(io::Error::new(

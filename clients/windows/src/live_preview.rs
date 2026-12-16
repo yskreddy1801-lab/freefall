@@ -30,6 +30,7 @@ pub struct LivePreview {
     queued_bytes: usize,
     last_seq: u32,
     interrupted: bool,
+    voice_generation: u64,
 }
 
 impl LivePreview {
@@ -120,7 +121,12 @@ impl LivePreview {
         Ok(())
     }
 
+    pub fn voice_generation(&self) -> u64 {
+        self.voice_generation
+    }
+
     fn clear_voice(&mut self) {
+        self.voice_generation = self.voice_generation.saturating_add(1);
         self.queue.clear();
         self.queued_bytes = 0;
     }

@@ -38,6 +38,8 @@ pub mod desktop_worker;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+#[cfg(windows)]
+pub mod duplex_live;
 pub mod live_preview;
 #[cfg(windows)]
 pub mod owned_brain;
