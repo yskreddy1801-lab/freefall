@@ -68,7 +68,11 @@ def test_exact_connection_and_audio_only_protocol():
                 {"type": "session.created"},
                 updated(),
                 {"type": "response.created", "response": {"id": "r1"}},
-                {"type": "response.output_audio.delta", "response_id": "r1", "delta": base64.b64encode(bytes(CHUNK_BYTES)).decode()},
+                {
+                    "type": "response.output_audio.delta",
+                    "response_id": "r1",
+                    "delta": base64.b64encode(bytes(CHUNK_BYTES)).decode(),
+                },
                 {"type": "response.done", "response": {"id": "r1", "status": "completed"}},
                 {"type": "response.function_call_arguments.done", "name": "act", "arguments": "{}"},
             ]
@@ -166,27 +170,35 @@ def test_interruption_discards_old_audio_and_keeps_session():
                 "delta": base64.b64encode(bytes([value]) * CHUNK_BYTES).decode(),
             }
 
-        socket = FakeSocket([
-            updated(),
-            {"type": "response.created", "response": {"id": "old"}},
-            audio("old", 1),
-            {"type": "input_audio_buffer.speech_started"},
-            audio("old", 2),
-            {"type": "input_audio_buffer.speech_stopped"},
-            {"type": "response.created", "response": {"id": "new"}},
-            {"type": "response.done", "response": {"id": "old", "status": "cancelled"}},
-            audio("old", 3),
-            audio("new", 4),
-            {"type": "response.done", "response": {"id": "new", "status": "completed"}},
-        ])
+        socket = FakeSocket(
+            [
+                updated(),
+                {"type": "response.created", "response": {"id": "old"}},
+                audio("old", 1),
+                {"type": "input_audio_buffer.speech_started"},
+                audio("old", 2),
+                {"type": "input_audio_buffer.speech_stopped"},
+                {"type": "response.created", "response": {"id": "new"}},
+                {"type": "response.done", "response": {"id": "old", "status": "cancelled"}},
+                audio("old", 3),
+                audio("new", 4),
+                {"type": "response.done", "response": {"id": "new", "status": "completed"}},
+            ]
+        )
         backend = DesktopRealtime(SPEC, URL, "test-only-key", connector=lambda *a, **kw: socket)
         await backend.connect("", [])
         try:
             events = backend.events()
             observed = [await anext(events) for _ in range(8)]
             assert [ev.kind for ev in observed] == [
-                "response_started", "audio_out", "activity", "interrupted",
-                "activity", "response_started", "audio_out", "turn_complete",
+                "response_started",
+                "audio_out",
+                "activity",
+                "interrupted",
+                "activity",
+                "response_started",
+                "audio_out",
+                "turn_complete",
             ]
             assert observed[1].audio == bytes([1]) * CHUNK_BYTES
             assert observed[6].audio == bytes([4]) * CHUNK_BYTES
@@ -199,11 +211,16 @@ def test_interruption_discards_old_audio_and_keeps_session():
 
 def test_unknown_response_audio_fails_closed():
     async def scenario():
-        socket = FakeSocket([
-            updated(),
-            {"type": "response.output_audio.delta", "response_id": "unknown",
-             "delta": base64.b64encode(bytes(CHUNK_BYTES)).decode()},
-        ])
+        socket = FakeSocket(
+            [
+                updated(),
+                {
+                    "type": "response.output_audio.delta",
+                    "response_id": "unknown",
+                    "delta": base64.b64encode(bytes(CHUNK_BYTES)).decode(),
+                },
+            ]
+        )
         backend = DesktopRealtime(SPEC, URL, "test-only-key", connector=lambda *a, **kw: socket)
         await backend.connect("", [])
         try:
