@@ -162,7 +162,7 @@ mod app {
         };
         let cloud_consent = provider.as_ref().and_then(|p| p.live_disclosure().ok()).map(|text| {
             let message = format!(
-                "{text} Up to five seconds of microphone capture. Use headphones. Stop or leave this window to cancel."
+                "{text} Up to five minutes of microphone capture. Use headphones. Stop or leave this window to cancel."
             );
             message.encode_utf16().chain(Some(0)).collect::<Vec<_>>()
         });
