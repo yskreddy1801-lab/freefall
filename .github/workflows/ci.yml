@@ -119,6 +119,13 @@ jobs:
           export FREEFALL_PYTHON
           rustup run "$RUST_TOOLCHAIN" cargo clippy --locked --manifest-path clients/Cargo.toml --workspace --all-targets -- -D warnings
           rustup run "$RUST_TOOLCHAIN" cargo test --locked --manifest-path clients/Cargo.toml
+      - name: Native simulated desktop window smoke test
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          rustup run "$env:RUST_TOOLCHAIN" cargo build --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-native-preview
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & clients/windows/scripts/test-native-preview.ps1 -Executable clients/target/debug/freefall-native-preview.exe
       - name: Windows end to end on the runner's desktop (fixture app, UI Automation, capture, hooks)
         if: runner.os == 'Windows'
         env:

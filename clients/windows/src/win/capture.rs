@@ -172,7 +172,12 @@ impl Stream {
                 // SAFETY: the surface wraps a D3D11 texture on our device.
                 let texture: ID3D11Texture2D = unsafe { access.GetInterface() }.map_err(err("texture"))?;
                 let img = d3d.read(&texture, content);
-                let _ = f.Close();
+                // Release all references to the frame's surface before
+                // returning the buffer to the pool or recreating it.
+                drop(texture);
+                drop(access);
+                drop(surface);
+                f.Close().map_err(err("frame close"))?;
                 if content.Width != self.size.Width || content.Height != self.size.Height {
                     // The window or monitor changed size: new buffers for the next frames.
                     self.pool
@@ -237,11 +242,12 @@ fn monitors() -> Vec<Monitor> {
 }
 
 pub struct WinCapture {
+    /// Drop the capture sessions and pools before their D3D device.
+    /// Monitors are keyed by -(display id), windows by HWND.
+    streams: HashMap<isize, Stream>,
     d3d: D3d,
     jpeg: Jpeg,
     monitors: Vec<Monitor>,
-    /// Open streams: monitors keyed by -(display id), windows by HWND.
-    streams: HashMap<isize, Stream>,
     /// Private mode: the bound app instance. None: full screen only.
     target: Option<TargetBinding>,
 }

@@ -198,3 +198,22 @@ or real input access. Start, Send, Stop and Close exercise the desktop worker;
 closing waits cooperatively for the simulated session to terminate. Native
 DPI/resizing, accessibility smoke tests and real-runtime integration remain
 outstanding. The existing CLI and installer remain unchanged.
+
+### Native window smoke test
+
+Run only on an interactive Windows test desktop. The script starts its own
+simulated preview process, addresses only windows belonging to that PID,
+checks the decline/accept dialog, submits a synthetic request, stops,
+restarts and closes. No global keyboard injection, real capture or provider
+is used. A bounded wait and finally block clean up the launched process.
+
+```powershell
+cargo +1.98.1 build --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-native-preview
+& clients/windows/scripts/test-native-preview.ps1 -Executable clients/target/debug/freefall-native-preview.exe
+```
+
+Capture teardown is tracked separately: run 49728089973 captured a valid
+frame before an access violation. Stream destruction now precedes device
+release, and frame surface references are dropped before closing the frame.
+The E2E test identifies individual backend teardown stages. This is a
+lifetime-hardening change, not a confirmed diagnosis of the native crash.
