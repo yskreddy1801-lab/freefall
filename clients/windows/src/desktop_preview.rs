@@ -69,7 +69,8 @@ fn peer(mut transport: MemTransport) {
                     ev::INPUT_TEXT_APPEND if established => {
                         id += 1;
                         let say = Say {
-                            text: "Simulation received your request. No screen was read and no action was executed.".into(),
+                            text: "Simulation received your request. No screen was read and no action was executed."
+                                .into(),
                         };
                         if transport
                             .send_text(encode(ev::SAY, Some("native-preview"), 0.0, id, &say))

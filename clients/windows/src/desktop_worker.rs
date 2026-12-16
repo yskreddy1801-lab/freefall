@@ -2,9 +2,9 @@
 //! backend owner thread, so COM-affine backends never cross threads.
 //! No native UI, capture permissions or peer authentication are provided here.
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -346,7 +346,11 @@ mod tests {
         let (mut worker, mut brain) = worker();
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
-            if worker.try_update().unwrap().is_some_and(|update| update.frame_available) {
+            if worker
+                .try_update()
+                .unwrap()
+                .is_some_and(|update| update.frame_available)
+            {
                 break;
             }
             assert!(Instant::now() < deadline, "no initial frame");

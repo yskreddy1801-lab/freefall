@@ -25,12 +25,12 @@ mod app {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-        ES_AUTOHSCROLL, ES_MULTILINE, ES_READONLY, GetDlgItem, GetMessageW, GetWindowTextLengthW, GetWindowTextW,
-        HMENU, IDC_ARROW, IDYES, IsDialogMessageW, KillTimer, LoadCursorW, MB_ICONINFORMATION, MB_YESNO,
-        MB_DEFBUTTON2, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW, SetTimer, SetWindowTextW,
-        ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER,
-        WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL,
+        ES_MULTILINE, ES_READONLY, GetDlgItem, GetMessageW, GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW,
+        IDYES, IsDialogMessageW, KillTimer, LoadCursorW, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW,
+        PostQuitMessage, RegisterClassW, SW_SHOW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION,
+        WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
 
@@ -114,7 +114,9 @@ mod app {
                 let approved = unsafe {
                     MessageBoxW(
                         Some(hwnd),
-                        w!("This preview uses simulated data only. No screen, microphone, provider or real input is accessed. Start?"),
+                        w!(
+                            "This preview uses simulated data only. No screen, microphone, provider or real input is accessed. Start?"
+                        ),
                         w!("Freefall simulation"),
                         MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
                     ) == IDYES
@@ -243,27 +245,71 @@ mod app {
                 Some(instance.into()),
                 None,
             )?;
-            child(hwnd, w!("STATIC"), w!("SIMULATED ONLY — no screen, audio or external model"), 0, 201, [16, 16, 580, 24])?;
+            child(
+                hwnd,
+                w!("STATIC"),
+                w!("SIMULATED ONLY — no screen, audio or external model"),
+                0,
+                201,
+                [16, 16, 580, 24],
+            )?;
             child(hwnd, w!("STATIC"), w!(""), 0, STATUS, [16, 48, 580, 36])?;
-            child(hwnd, w!("BUTTON"), w!("Start preview"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32, START, [16, 88, 150, 32])?;
-            child(hwnd, w!("BUTTON"), w!("Stop session"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32, STOP, [178, 88, 150, 32])?;
+            child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Start preview"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                START,
+                [16, 88, 150, 32],
+            )?;
+            child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Stop session"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                STOP,
+                [178, 88, 150, 32],
+            )?;
             child(hwnd, w!("STATIC"), w!("Request"), 0, 202, [16, 136, 580, 20])?;
-            child(hwnd, w!("EDIT"), w!(""), (WS_BORDER | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32, REQUEST, [16, 162, 420, 30])?;
-            child(hwnd, w!("BUTTON"), w!("Send"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32, SEND, [450, 162, 130, 30])?;
+            child(
+                hwnd,
+                w!("EDIT"),
+                w!(""),
+                (WS_BORDER | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32,
+                REQUEST,
+                [16, 162, 420, 30],
+            )?;
+            child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Send"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                SEND,
+                [450, 162, 130, 30],
+            )?;
             child(hwnd, w!("STATIC"), w!("Response"), 0, 203, [16, 208, 580, 20])?;
-            child(hwnd, w!("EDIT"), w!(""), (WS_BORDER | WS_TABSTOP).0 | (ES_MULTILINE | ES_READONLY) as u32, REPLY, [16, 234, 564, 88])?;
+            child(
+                hwnd,
+                w!("EDIT"),
+                w!(""),
+                (WS_BORDER | WS_TABSTOP).0 | (ES_MULTILINE | ES_READONLY) as u32,
+                REPLY,
+                [16, 234, 564, 88],
+            )?;
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 150, None) == 0 {
+                let error = windows::core::Error::from_thread();
                 let _ = DestroyWindow(hwnd);
-                return Err(windows::core::Error::from_win32());
+                return Err(error);
             }
             let _ = ShowWindow(hwnd, SW_SHOW);
             let mut msg = MSG::default();
             loop {
                 let result = GetMessageW(&mut msg, None, 0, 0).0;
                 if result == -1 {
+                    let error = windows::core::Error::from_thread();
                     UI.with_borrow_mut(|ui| ui.preview.stop());
-                    return Err(windows::core::Error::from_win32());
+                    return Err(error);
                 }
                 if result == 0 {
                     break;
