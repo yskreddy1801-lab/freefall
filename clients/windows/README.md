@@ -313,3 +313,26 @@ sessions. Stage-only WGC support, monitor, D3D, WinRT and WIC initialization
 logs will pinpoint any remaining native failure. No screenshot or secret
 is logged. Existing standalone capture, UIA, hooks and simulated GUI tests
 remain mandatory. External provider and acting-mode integration stay gated.
+
+### Staged cloud provider configuration (not enabled)
+
+The preceding capture CI 49734745228 completed all 16 validation jobs
+successfully (MSI skipped), including five successive actual local capture
+sessions. Cloud mode is still disabled. The new shared bundled provider
+catalog initially covers direct OpenAI Responses and OpenRouter Chat
+Completions, with a strictly validated model identifier and fixed HTTPS
+endpoint. Rust snapshots only the selected environment credential, prepares
+a minimal child environment and provides a credential-free disclosure.
+Python constructs a fresh single-route Config, ignores endpoint overrides,
+uses a local decider and disables notes, telemetry, live and pointer lanes.
+Regression tests cover invalid identifiers, missing/malformed keys,
+endpoint override attempts and configuration snapshots without networking.
+
+This is intentionally a separate configuration-policy stage, not a claim
+that production cloud sharing is ready. Native approval must bind to the
+same selection, the restricted child server must enforce dry-run and reject
+unapproved events, HTTP must enforce direct verified TLS and no redirects
+or unapproved proxies, and credential storage and real-capture consent must
+be implemented and tested. The developer-stage environment credential is
+not DPAPI or a production vault. The existing CLI, offline GUI and other
+providers are unchanged. No new dependencies or actual external calls.

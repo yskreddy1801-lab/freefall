@@ -1,0 +1,12 @@
+{
+  "openai": {
+    "base_url": "https://api.openai.com/v1",
+    "endpoint": "https://api.openai.com/v1/responses",
+    "credential_env": "OPENAI_API_KEY"
+  },
+  "openrouter": {
+    "base_url": "https://openrouter.ai/api/v1",
+    "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+    "credential_env": "OPENROUTER_API_KEY"
+  }
+}
