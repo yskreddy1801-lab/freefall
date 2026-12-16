@@ -120,6 +120,41 @@ impl PreparedProvider {
     }
 }
 
+/// A different approved purpose and endpoint from the screen provider.
+#[cfg(windows)]
+pub struct PreparedRealtime {
+    model: String,
+    credential: PreparedProvider,
+}
+
+#[cfg(windows)]
+impl PreparedRealtime {
+    pub fn from_windows_vault(model: &str) -> Result<Self, String> {
+        if !valid_model(model) || !model.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+            return Err("invalid realtime model identifier".into());
+        }
+        Ok(Self {
+            model: model.to_owned(),
+            credential: PreparedProvider::from_windows_vault(&format!("openai:{model}"))?,
+        })
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    pub fn disclosure(&self) -> String {
+        format!(
+            "Model: {}. Destination: wss://api.openai.com/v1/realtime. Microphone audio goes to OpenAI; charges and retention apply. Playback may be audible nearby. No screen, tools or computer actions. Up to 15 seconds of input in a 60-second session.",
+            self.model
+        )
+    }
+
+    pub(crate) fn apply_environment(&self, command: &mut Command) {
+        self.credential.apply_environment(command);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

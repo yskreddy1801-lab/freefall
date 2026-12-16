@@ -127,6 +127,44 @@ impl BrainProcess {
     }
 
     #[cfg(windows)]
+    pub(crate) fn spawn_realtime(
+        python: &Path,
+        port: u16,
+        token: &str,
+        selection: Option<&crate::desktop_provider::PreparedRealtime>,
+    ) -> io::Result<Self> {
+        if !python.is_absolute() || !python.is_file() || port == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "trusted absolute Python and port required",
+            ));
+        }
+        let mut command = Command::new(python);
+        command.env_clear();
+        if let Some(selection) = selection {
+            selection.apply_environment(&mut command);
+            command.arg("-I").args(["-B", "-u", "-m", "freefall.desktop_realtime_child"]);
+            command.arg("--model").arg(selection.model());
+        } else {
+            command.args(["-I", "-B", "-u", "-m", "freefall.desktop_realtime_child", "--fixture"]);
+            for name in ["SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+                if let Some(value) = std::env::var_os(name) {
+                    command.env(name, value);
+                }
+            }
+        }
+        command
+            .arg("--port")
+            .arg(port.to_string())
+            .env("FREEFALL_DESKTOP_SESSION_TOKEN", token)
+            .current_dir(python.parent().expect("absolute executable has a parent"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        Ok(Self { child: command.spawn()? })
+    }
+
+    #[cfg(windows)]
     pub(crate) fn spawn_cloud(
         python: &Path,
         port: u16,

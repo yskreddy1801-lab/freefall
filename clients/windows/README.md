@@ -598,3 +598,63 @@ or cloud request is triggered by these tests. Foreground loss may cancel
 arming immediately on CI. Stop also revokes an outstanding local audio
 consent dialog decision so late approval cannot restart audio. Actual
 hardware, live provider audio and actual model inference remain untested.
+
+### Bounded local Live audio streaming primitives
+
+This stacked branch starts at 2b49bb3 and does not cancel the in-progress
+native consent smoke CI 49756070603. It introduces a 100 ms PCM packetizer
+for variable WASAPI capture packets, a 15-second capture limit, and a
+shared generation-tagged playback queue (2 seconds of queued PCM plus at
+most one 100 ms in-flight block). Backpressure fails closed; no blocking
+queue operations. LivePreview's real synthetic protocol path now uses
+this queue. Interruption clears queued audio and advances a generation;
+the persistent local WASAPI renderer checks that generation, drops its
+pending block, stops/resets the device and resumes only new data. Device
+playback has a provisional 60-second limit. Cancellation is cooperative;
+OS/driver buffers may still produce a short residual sound before reset.
+No native Live GUI, cloud provider, actual microphone or speaker is
+activated by the fixture tests. Added packetization, tail, backpressure,
+interruption generation and terminal overflow tests, plus native denial
+checks. Actual hardware and scheduling/echo behavior still unverified.
+No new dependencies or dependency policy changes.
+
+### Restricted audio-only Realtime adapter
+
+CI 49756070603 passed lint, 82 Windows library tests, native microphone
+arm/decline and narration decline smoke, plus security audits. CI
+49756504803 passed 86 Windows library tests including the four new
+streaming queue tests and the two-turn synthetic Live child. Applied
+2 rustfmt hunks. Other platform jobs may still be queued.
+
+The new desktop_realtime module implements a direct, fixed OpenAI Realtime
+WebSocket route with a validated model identifier, separate explicit
+microphone and playback approvals, TLS hostname validation, no system
+proxy, no redirects or reconnect, session configuration acknowledgment,
+no tools, screens, or planner, 100 ms PCM input packets, 15-second total
+input cap and 60-second session/output caps. Strictly validated output
+PCM and conversational events are returned; provider error details are
+not surfaced. Tests use an in-memory mock provider and a local redirect
+server, never a real account. The native owner/GUI is deliberately not
+wired to this adapter yet; no real provider or microphone request is
+made. Exact model acknowledgment can reject provider aliases; this is a
+fail-closed preview constraint, not a validated compatibility promise.
+No new dependencies. References: OpenAI Realtime conversations and
+websockets 15.0.1 asyncio client implementation.
+
+### Owned Realtime bridge
+
+CI 49757253662 passed Ubuntu Python and Rust; the reported Python test
+formatting issue is corrected. Other jobs were still running at check.
+New desktop_realtime_child is a one-use authenticated audio-only bridge:
+separate exact approval fields, fixed model, strict kind-2 sequence and
+byte cap, kind-3 output, transcript/activity/turn events, concurrent pumps
+cancelled before stop acknowledgment. No screen, planner, text injection,
+MCP or tool events. Native RealtimeSession uses the existing PID-verified
+loopback ownership and a distinct PreparedRealtime vault selection with
+Realtime endpoint disclosure, not the Responses endpoint disclosure.
+Native caller must supply both approvals; queue is cleared on interruption
+and shutdown. Tests exercise the actual fixture child, unauthorized
+handshake, malformed input, two turns and stop without devices or cloud.
+The native GUI and microphone/playback wiring are deliberately not yet
+connected. Provider response-ID-aware stale-audio filtering and real
+hardware/provider acceptance are outstanding. No dependency changes.

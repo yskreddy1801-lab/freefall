@@ -13,6 +13,7 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 
 use crate::audio::{AudioConsent, LocalPcm, SAMPLE_RATE, recording_bytes};
+use crate::live_audio::{Packetizer, PlaybackFeed, PlaybackItem};
 
 const POLL: Duration = Duration::from_millis(10);
 const STALL: Duration = Duration::from_secs(2);
@@ -108,8 +109,40 @@ pub fn record_until_release(
     stop: impl Fn() -> bool,
     released: impl Fn() -> bool,
 ) -> Result<LocalPcm, String> {
-    let wanted = recording_bytes(consent, duration)?;
+    let mut pcm = Vec::new();
+    capture_packets(consent, duration, &stop, &released, |packet| {
+        pcm.extend_from_slice(packet);
+        Ok(())
+    })?;
+    LocalPcm::new(pcm)
+}
+
+/// Stream 100 ms PCM blocks to a nonblocking local sink. A final shorter
+/// block is emitted on successful release only. No cloud transport here.
+pub fn stream_record_local(
+    consent: AudioConsent,
+    duration: Duration,
+    stop: impl Fn() -> bool,
+    released: impl Fn() -> bool,
+    mut sink: impl FnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut packetizer = Packetizer::default();
+    capture_packets(consent, duration, &stop, &released, |packet| {
+        packetizer.push(packet, &mut sink)
+    })?;
     cancelled(&stop)?;
+    packetizer.finish(sink)
+}
+
+fn capture_packets(
+    consent: AudioConsent,
+    duration: Duration,
+    stop: &impl Fn() -> bool,
+    released: &impl Fn() -> bool,
+    mut sink: impl FnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let wanted = recording_bytes(consent, duration)?;
+    cancelled(stop)?;
     if released() {
         return Err("push-to-talk released before recording started".into());
     }
@@ -119,15 +152,15 @@ pub fn record_until_release(
     let capture: IAudioCaptureClient =
         unsafe { stream.0.GetService() }.map_err(|_| "microphone service unavailable")?;
     let capacity = unsafe { stream.0.GetBufferSize() }.map_err(|_| "microphone buffer unavailable")?;
-    cancelled(&stop)?;
+    cancelled(stop)?;
     if released() {
         return Err("push-to-talk released before recording started".into());
     }
     unsafe { stream.0.Start() }.map_err(|_| "microphone start failed")?;
-    let mut pcm = Vec::with_capacity(wanted);
+    let mut captured = 0;
     let deadline = Instant::now() + duration + STALL;
-    while pcm.len() < wanted {
-        cancelled(&stop)?;
+    while captured < wanted {
+        cancelled(stop)?;
         if released() {
             break;
         }
@@ -153,26 +186,36 @@ pub fn record_until_release(
             continue;
         }
         let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
-        let discontinuous = flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0 && !pcm.is_empty();
+        let discontinuous = flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0 && captured != 0;
         let valid = frames <= capacity && (silent || !data.is_null()) && !discontinuous;
+        let mut packet = Vec::new();
         if valid {
-            let count = (frames as usize * 2).min(wanted - pcm.len());
+            let count = (frames as usize * 2).min(wanted - captured);
             if silent {
-                pcm.resize(pcm.len() + count, 0);
+                packet.resize(count, 0);
             } else {
                 // SAFETY: packet is valid until ReleaseBuffer and count
                 // is at most the returned frame count times block alignment.
-                pcm.extend_from_slice(unsafe { std::slice::from_raw_parts(data, count) });
+                packet.extend_from_slice(unsafe { std::slice::from_raw_parts(data, count) });
             }
         }
         unsafe { capture.ReleaseBuffer(frames) }.map_err(|_| "microphone packet release failed")?;
         if !valid {
             return Err("invalid or discontinuous microphone packet".into());
         }
+        cancelled(stop)?;
+        if released() {
+            break;
+        }
+        captured += packet.len();
+        sink(&packet)?;
     }
-    cancelled(&stop)?;
+    cancelled(stop)?;
     unsafe { stream.0.Stop() }.map_err(|_| "microphone stop failed")?;
-    LocalPcm::new(pcm)
+    if captured == 0 {
+        return Err("no audio recorded".into());
+    }
+    Ok(())
 }
 
 /// Play one bounded recording on the default render endpoint, with explicit
@@ -235,6 +278,97 @@ pub fn play_local(consent: AudioConsent, pcm: &LocalPcm, stop: impl Fn() -> bool
     unsafe { stream.0.Stop() }.map_err(|_| "audio playback stop failed".to_owned())
 }
 
+/// Persistent local render endpoint. A generation change drops pending
+/// bytes and stops/resets the WASAPI buffer before resuming. Stop closes
+/// the feed. This is a bounded diagnostic primitive, not yet a Live UI.
+pub fn play_stream_local(consent: AudioConsent, feed: &PlaybackFeed, stop: impl Fn() -> bool) -> Result<(), String> {
+    if consent != AudioConsent::Approved {
+        return Err("streaming audio playback not approved".into());
+    }
+    cancelled(&stop)?;
+    let result = render_stream(feed, &stop);
+    let _ = feed.close();
+    result
+}
+
+fn render_stream(feed: &PlaybackFeed, stop: &impl Fn() -> bool) -> Result<(), String> {
+    let _apartment = Apartment::enter()?;
+    let stream = Stream(open(eRender)?);
+    let render: IAudioRenderClient =
+        unsafe { stream.0.GetService() }.map_err(|_| "audio render service unavailable")?;
+    let capacity = unsafe { stream.0.GetBufferSize() }.map_err(|_| "audio render buffer unavailable")?;
+    if capacity == 0 {
+        return Err("empty audio render buffer".into());
+    }
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut epoch = feed.epoch()?;
+    let mut pending = Vec::new();
+    let mut offset = 0;
+    let mut started = false;
+    loop {
+        cancelled(stop)?;
+        if Instant::now() >= deadline {
+            return Err("local streaming playback time limit reached".into());
+        }
+        let current = feed.epoch()?;
+        if current != epoch {
+            pending.clear();
+            offset = 0;
+            if started {
+                unsafe { stream.0.Stop() }.map_err(|_| "audio interruption stop failed")?;
+            }
+            unsafe { stream.0.Reset() }.map_err(|_| "audio interruption reset failed")?;
+            started = false;
+            epoch = current;
+        }
+        if offset == pending.len() {
+            match feed.next()? {
+                PlaybackItem::Closed => return Ok(()),
+                PlaybackItem::Empty => {
+                    std::thread::sleep(POLL);
+                    continue;
+                }
+                PlaybackItem::Chunk(generation, pcm) if generation == epoch => {
+                    pending = pcm;
+                    offset = 0;
+                }
+                PlaybackItem::Chunk(_, _) => continue,
+            }
+        }
+        let padding = unsafe { stream.0.GetCurrentPadding() }.map_err(|_| "audio render padding unavailable")?;
+        let free = capacity.checked_sub(padding).ok_or("invalid audio render padding")?;
+        let frames = free.min(((pending.len() - offset) / 2) as u32);
+        if frames == 0 {
+            std::thread::sleep(POLL);
+            continue;
+        }
+        cancelled(stop)?;
+        if feed.epoch()? != epoch {
+            continue;
+        }
+        // SAFETY: request fits the available endpoint capacity.
+        let data = unsafe { render.GetBuffer(frames) }.map_err(|_| "audio render packet unavailable")?;
+        if data.is_null() {
+            let _ = unsafe { render.ReleaseBuffer(0, 0) };
+            return Err("invalid audio render packet".into());
+        }
+        let count = frames as usize * 2;
+        // SAFETY: distinct buffers, both valid for count; no fallible calls
+        // between acquisition and release other than ReleaseBuffer itself.
+        unsafe { std::ptr::copy_nonoverlapping(pending[offset..].as_ptr(), data, count) };
+        unsafe { render.ReleaseBuffer(frames, 0) }.map_err(|_| "audio render packet release failed")?;
+        offset += count;
+        cancelled(stop)?;
+        if feed.epoch()? != epoch {
+            continue;
+        }
+        if !started {
+            unsafe { stream.0.Start() }.map_err(|_| "audio playback start failed")?;
+            started = true;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +381,19 @@ mod tests {
         let pcm = LocalPcm::new(vec![0; 4800]).unwrap();
         assert!(play_local(AudioConsent::Denied, &pcm, || false).is_err());
         assert!(play_local(AudioConsent::Approved, &pcm, || true).is_err());
+        let feed = PlaybackFeed::default();
+        assert!(play_stream_local(AudioConsent::Denied, &feed, || false).is_err());
+        assert!(play_stream_local(AudioConsent::Approved, &feed, || true).is_err());
+        assert!(
+            stream_record_local(
+                AudioConsent::Denied,
+                Duration::from_secs(1),
+                || false,
+                || false,
+                |_| Ok(())
+            )
+            .is_err()
+        );
     }
 
     #[test]
