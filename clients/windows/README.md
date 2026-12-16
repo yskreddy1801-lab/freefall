@@ -501,3 +501,19 @@ record/play, native push-to-talk UI, streaming and per-provider audio
 consent are not wired or validated. The restricted cloud child continues
 to reject audio. No new crate versions. References: Microsoft WASAPI
 Capturing a Stream and Rendering a Stream, windows-rs 0.62.2 IAudioClient.
+
+### Standalone local audio preview
+
+CI 49747434450 failed Windows and Ubuntu Windows-target compilation due
+to the playback Stop return error type (&str rather than String). Fixed
+with owned String, applied 11 exact rustfmt hunks, and release empty
+capture packets. Python Windows/Ubuntu, Linux E2E and audits passed.
+Private cloud runtime test had not completed in the preceding cancelled
+run and was blocked by this compile failure. New freefall-audio-preview
+binary is separate from screen/provider sessions. Record five seconds
+with explicit native approval, play with independent approval, Stop /
+discard, and close after worker cleanup. The local state machine prevents
+overlapping jobs and drops even a successful late result after Stop.
+Mock worker tests require no audio devices. Physical mic/speaker and GUI
+smoke are unvalidated; no push-to-talk hold/release or cloud speech yet.
+The five-second local test duration is provisional. No new dependencies.

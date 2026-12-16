@@ -21,6 +21,7 @@
 //! (checked from a Mac with `make check-windows`).
 
 pub mod audio;
+pub mod audio_preview;
 pub mod background;
 pub mod brain_process;
 #[cfg(windows)]

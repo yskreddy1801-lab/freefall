@@ -63,7 +63,9 @@ fn open(flow: EDataFlow) -> Result<IAudioClient, String> {
         let device = enumerator
             .GetDefaultAudioEndpoint(flow, eMultimedia)
             .map_err(|_| "default audio device unavailable")?;
-        let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(|_| "audio device activation failed")?;
+        let client: IAudioClient = device
+            .Activate(CLSCTX_ALL, None)
+            .map_err(|_| "audio device activation failed")?;
         client
             .Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
@@ -94,17 +96,14 @@ impl Drop for Stream {
 /// Record only after explicit microphone approval. Cancellation discards
 /// the entire recording. No partial sample buffer is returned on error.
 /// The OS may reject access or a device may disappear; never auto-switch.
-pub fn record_local(
-    consent: AudioConsent,
-    duration: Duration,
-    stop: impl Fn() -> bool,
-) -> Result<LocalPcm, String> {
+pub fn record_local(consent: AudioConsent, duration: Duration, stop: impl Fn() -> bool) -> Result<LocalPcm, String> {
     let wanted = recording_bytes(consent, duration)?;
     cancelled(&stop)?;
     let _apartment = Apartment::enter()?;
     let stream = Stream(open(eCapture)?);
     // SAFETY: the shared capture stream was initialized on this thread.
-    let capture: IAudioCaptureClient = unsafe { stream.0.GetService() }.map_err(|_| "microphone service unavailable")?;
+    let capture: IAudioCaptureClient =
+        unsafe { stream.0.GetService() }.map_err(|_| "microphone service unavailable")?;
     let capacity = unsafe { stream.0.GetBufferSize() }.map_err(|_| "microphone buffer unavailable")?;
     cancelled(&stop)?;
     unsafe { stream.0.Start() }.map_err(|_| "microphone start failed")?;
@@ -129,6 +128,8 @@ pub fn record_local(
         unsafe { capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None) }
             .map_err(|_| "microphone packet read failed")?;
         if frames == 0 {
+            unsafe { capture.ReleaseBuffer(0) }.map_err(|_| "microphone packet release failed")?;
+            std::thread::sleep(POLL);
             continue;
         }
         let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
@@ -163,7 +164,8 @@ pub fn play_local(consent: AudioConsent, pcm: &LocalPcm, stop: impl Fn() -> bool
     cancelled(&stop)?;
     let _apartment = Apartment::enter()?;
     let stream = Stream(open(eRender)?);
-    let render: IAudioRenderClient = unsafe { stream.0.GetService() }.map_err(|_| "audio render service unavailable")?;
+    let render: IAudioRenderClient =
+        unsafe { stream.0.GetService() }.map_err(|_| "audio render service unavailable")?;
     let capacity = unsafe { stream.0.GetBufferSize() }.map_err(|_| "audio render buffer unavailable")?;
     if capacity == 0 {
         return Err("empty audio render buffer".into());
@@ -210,7 +212,7 @@ pub fn play_local(consent: AudioConsent, pcm: &LocalPcm, stop: impl Fn() -> bool
         }
         std::thread::sleep(POLL);
     }
-    unsafe { stream.0.Stop() }.map_err(|_| "audio playback stop failed")
+    unsafe { stream.0.Stop() }.map_err(|_| "audio playback stop failed".to_owned())
 }
 
 #[cfg(test)]

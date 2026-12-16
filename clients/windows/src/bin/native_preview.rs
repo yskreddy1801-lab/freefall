@@ -33,12 +33,14 @@ fn main() {
         ),
         [flag, path, spec]
             if (flag == "--cloud-vault-capture" || flag == "--cloud-vault-private") && spec.to_str().is_some() =>
-        (
-            Some(std::path::PathBuf::from(path)),
-            true,
-            spec.to_str().map(str::to_owned),
-            true,
-        ),
+        {
+            (
+                Some(std::path::PathBuf::from(path)),
+                true,
+                spec.to_str().map(str::to_owned),
+                true,
+            )
+        }
         _ => {
             eprintln!("usage: freefall-native-preview [--offline-brain|--offline-capture ABSOLUTE_PYTHON]");
             eprintln!("       freefall-native-preview --offline-private ABSOLUTE_PYTHON");
@@ -286,10 +288,13 @@ mod app {
                     if let Some(app) = app {
                         return match (python, prepared) {
                             (Some(path), Some(provider)) if vault => {
-                                ui.preview.start_cloud_private(path, provider, app, CaptureDecision::Approved)
+                                ui.preview
+                                    .start_cloud_private(path, provider, app, CaptureDecision::Approved)
                             }
                             (Some(_), Some(_)) => Err("private cloud sharing requires Windows vault mode".into()),
-                            (Some(path), None) => ui.preview.start_offline_private(path, app, CaptureDecision::Approved),
+                            (Some(path), None) => {
+                                ui.preview.start_offline_private(path, app, CaptureDecision::Approved)
+                            }
                             (None, _) => Err("trusted Python executable required".into()),
                         };
                     }

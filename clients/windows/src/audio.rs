@@ -64,8 +64,14 @@ mod tests {
         assert!(recording_bytes(AudioConsent::Approved, Duration::ZERO).is_err());
         assert!(recording_bytes(AudioConsent::Approved, Duration::from_nanos(1)).is_err());
         assert!(recording_bytes(AudioConsent::Approved, MAX_RECORDING + Duration::from_nanos(1)).is_err());
-        assert_eq!(recording_bytes(AudioConsent::Approved, MAX_RECORDING).unwrap(), MAX_PCM_BYTES);
-        assert_eq!(recording_bytes(AudioConsent::Approved, Duration::from_millis(100)).unwrap(), 4800);
+        assert_eq!(
+            recording_bytes(AudioConsent::Approved, MAX_RECORDING).unwrap(),
+            MAX_PCM_BYTES
+        );
+        assert_eq!(
+            recording_bytes(AudioConsent::Approved, Duration::from_millis(100)).unwrap(),
+            4800
+        );
     }
 
     #[test]

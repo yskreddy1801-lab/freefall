@@ -265,14 +265,7 @@ fn start_cloud(
         if cancelled() {
             return Err("desktop startup cancelled".into());
         }
-        let session = DesktopSession::start(
-            transport,
-            backends,
-            Mode::DryRun,
-            scope,
-            decision,
-            monitor,
-        )?;
+        let session = DesktopSession::start(transport, backends, Mode::DryRun, scope, decision, monitor)?;
         Ok((session, apartment))
     })
 }
@@ -428,7 +421,14 @@ mod tests {
             let line = BufReader::new(stdout).lines().next();
             let _ = ready.send(line);
         });
-        assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().unwrap().unwrap().starts_with("ready pid="));
+        assert!(
+            receive
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .starts_with("ready pid=")
+        );
         let app = crate::private_apps::snapshot()
             .into_iter()
             .find(|app| app.pid() == pid)
@@ -451,7 +451,10 @@ mod tests {
             if update.is_some_and(|u| u.frame_available) {
                 ready_since.get_or_insert_with(std::time::Instant::now);
             }
-            assert!(worker.try_finish().is_none(), "private cloud session closed prematurely");
+            assert!(
+                worker.try_finish().is_none(),
+                "private cloud session closed prematurely"
+            );
             if ready_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(2)) {
                 break;
             }
@@ -465,7 +468,10 @@ mod tests {
                 break;
             }
             let _ = worker.try_update();
-            assert!(std::time::Instant::now() < deadline, "private cloud target exit timeout");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "private cloud target exit timeout"
+            );
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(app.scope().is_err());
