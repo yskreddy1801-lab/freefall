@@ -58,7 +58,9 @@ impl LivePreview {
             {
                 self.phase = LivePhase::Listening;
             }
-            Some("live.state") if d["provider"] == approved && d["on"] == false && self.phase == LivePhase::Stopping => {
+            Some("live.state")
+                if d["provider"] == approved && d["on"] == false && self.phase == LivePhase::Stopping =>
+            {
                 self.clear_voice();
                 self.phase = LivePhase::Closed;
             }
@@ -272,23 +274,27 @@ mod tests {
         let fresh = vec![4; 4800];
         p.voice(&media::encode(MediaKind::VoiceOut, 0.0, 1, &old)).unwrap();
         assert!(p.pop_voice().is_none());
-        p.text(r#"{"type":"live.activity","data":{"who":"agent","active":true}}"#).unwrap();
+        p.text(r#"{"type":"live.activity","data":{"who":"agent","active":true}}"#)
+            .unwrap();
         p.voice(&media::encode(MediaKind::VoiceOut, 0.0, 2, &old)).unwrap();
         let generation = p.voice_generation();
-        p.text(r#"{"type":"live.activity","data":{"who":"user","active":true}}"#).unwrap();
+        p.text(r#"{"type":"live.activity","data":{"who":"user","active":true}}"#)
+            .unwrap();
         p.text(r#"{"type":"live.activity","data":{"who":"agent","active":false,"interrupted":true}}"#)
             .unwrap();
         assert!(p.voice_generation() > generation);
         assert!(p.pop_voice().is_none());
         p.voice(&media::encode(MediaKind::VoiceOut, 0.1, 3, &old)).unwrap();
         assert!(p.pop_voice().is_none());
-        p.text(r#"{"type":"live.activity","data":{"who":"user","active":false}}"#).unwrap();
+        p.text(r#"{"type":"live.activity","data":{"who":"user","active":false}}"#)
+            .unwrap();
         p.voice(&media::encode(MediaKind::VoiceOut, 0.15, 4, &old)).unwrap();
         assert!(p.pop_voice().is_none());
         p.text(r#"{"type":"live.transcript","data":{"role":"agent","text":"stale","final":true}}"#)
             .unwrap();
         assert_eq!(p.final_replies, 0);
-        p.text(r#"{"type":"live.activity","data":{"who":"agent","active":true}}"#).unwrap();
+        p.text(r#"{"type":"live.activity","data":{"who":"agent","active":true}}"#)
+            .unwrap();
         p.voice(&media::encode(MediaKind::VoiceOut, 0.2, 5, &fresh)).unwrap();
         assert_eq!(p.pop_voice(), Some(fresh));
         assert_eq!(p.interruptions, 1);
