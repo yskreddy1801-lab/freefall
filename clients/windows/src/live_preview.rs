@@ -39,6 +39,7 @@ impl LivePreview {
         crate::desktop_provider::live_endpoint(spec)?;
         Ok(Self {
             provider: Some(spec.to_owned()),
+            interrupted: true,
             ..Self::default()
         })
     }
@@ -68,16 +69,19 @@ impl LivePreview {
                         self.clear_voice();
                         self.interrupted = true;
                     }
-                    Some("user") => self.interrupted = false,
+                    Some("user") if self.provider.is_none() => self.interrupted = false,
+                    Some("user") => {},
                     Some("agent") if d["interrupted"] == true => {
                         self.clear_voice();
                         self.interrupted = true;
+                        self.agent_text.clear();
                         self.interruptions += 1;
                     }
                     Some("agent") if active && self.provider.is_some() => {
                         // The restricted cloud relay issues this only on a
                         // fresh response after the previous turn is closed.
                         self.interrupted = false;
+                        self.agent_text.clear();
                     }
                     Some("agent") => {}
                     _ => return Err("invalid Live activity role".into()),
@@ -91,6 +95,7 @@ impl LivePreview {
                 let final_text = d["final"].as_bool().ok_or("invalid Live transcript final flag")?;
                 match d["role"].as_str() {
                     Some("user") => self.user_text = text.to_owned(),
+                    Some("agent") if self.provider.is_some() && self.interrupted => {},
                     Some("agent") => {
                         self.agent_text = text.to_owned();
                         if final_text {
@@ -265,16 +270,23 @@ mod tests {
         let old = vec![1; 4800];
         let fresh = vec![4; 4800];
         p.voice(&media::encode(MediaKind::VoiceOut, 0.0, 1, &old)).unwrap();
+        assert!(p.pop_voice().is_none());
+        p.text(r#"{"type":"live.activity","data":{"who":"agent","active":true}}"#).unwrap();
+        p.voice(&media::encode(MediaKind::VoiceOut, 0.0, 2, &old)).unwrap();
         let generation = p.voice_generation();
         p.text(r#"{"type":"live.activity","data":{"who":"user","active":true}}"#).unwrap();
         p.text(r#"{"type":"live.activity","data":{"who":"agent","active":false,"interrupted":true}}"#).unwrap();
         assert!(p.voice_generation() > generation);
         assert!(p.pop_voice().is_none());
-        p.voice(&media::encode(MediaKind::VoiceOut, 0.1, 2, &old)).unwrap();
+        p.voice(&media::encode(MediaKind::VoiceOut, 0.1, 3, &old)).unwrap();
         assert!(p.pop_voice().is_none());
         p.text(r#"{"type":"live.activity","data":{"who":"user","active":false}}"#).unwrap();
+        p.voice(&media::encode(MediaKind::VoiceOut, 0.15, 4, &old)).unwrap();
+        assert!(p.pop_voice().is_none());
+        p.text(r#"{"type":"live.transcript","data":{"role":"agent","text":"stale","final":true}}"#).unwrap();
+        assert_eq!(p.final_replies, 0);
         p.text(r#"{"type":"live.activity","data":{"who":"agent","active":true}}"#).unwrap();
-        p.voice(&media::encode(MediaKind::VoiceOut, 0.2, 3, &fresh)).unwrap();
+        p.voice(&media::encode(MediaKind::VoiceOut, 0.2, 5, &fresh)).unwrap();
         assert_eq!(p.pop_voice(), Some(fresh));
         assert_eq!(p.interruptions, 1);
         assert_eq!(p.phase, LivePhase::Listening);
