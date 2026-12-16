@@ -100,10 +100,12 @@ async def output_pump(ws, backend):
             agent = ""
             interrupted = True
             await emit(ws, "live.activity", who="agent", active=False, interrupted=True)
-            # The upstream event parser doesn't retain response identifiers.
-            # Stop this bounded session rather than risk replaying late audio
-            # from a cancelled remote response as a new reply.
-            raise ValueError("provider interrupted; restart explicitly")
+        elif ev.kind == "response_started":
+            if speaking:
+                raise ValueError("response started during speech")
+            interrupted = False
+            agent = ""
+            await emit(ws, "live.activity", who="agent", active=True)
         elif ev.kind == "transcript_in":
             user = (ev.text if ev.final else user + ev.text)[-1000:]
             await emit(ws, "live.transcript", role="user", text=user, final=ev.final)
