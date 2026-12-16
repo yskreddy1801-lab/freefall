@@ -252,3 +252,23 @@ runs in its own process; failures are accumulated and fail the job, not
 ignored. FREEFALL_PYTHON is explicitly exported in that step so the real
 Python fixture is not inadvertently skipped by step-local environment
 scope.
+
+### Explicit offline real-capture test (not production)
+
+```powershell
+cargo +1.98.1 run --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-native-preview -- --offline-capture C:\\trusted\\Python312\\python.exe
+```
+
+This opt-in development mode asks for actual primary-display sharing consent
+on each start. The trusted local Python child uses the fixed offline model,
+temporary storage, no external provider keys, no user config and no MCP
+endpoint. Only the capture backend is native; input and accessibility
+backends are fake. No microphone. Frames are not saved by this harness.
+The GUI names the scope and receiver before capture, and displays the mode.
+Stop/Close, Esc twice (subject to the elevated-window limitation) and the
+existing UI heartbeat trigger cooperative cleanup. No real capture occurs
+in the default or synthetic offline mode. The test uses a dedicated runner
+desktop and does not export screenshots. It checks deny, first frame,
+request completion and repeated capture shutdown on separate worker threads.
+This is not full provider configuration, private-app picker, production
+consent or acting-mode approval; real external providers remain disabled.

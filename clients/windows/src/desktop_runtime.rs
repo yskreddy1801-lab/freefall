@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use freefall_client_core::fakes;
 use freefall_client_core::privacy::CaptureScope;
 use freefall_client_core::protocol::Mode;
 use windows::Win32::System::Com::CoUninitialize;
@@ -80,6 +81,51 @@ pub fn start(launch: DesktopLaunch, decision: CaptureDecision) -> Result<Desktop
     })
 }
 
+/// Actual primary-display capture for the local, fixed offline test brain.
+/// Real input, accessibility actions and external model access are excluded
+/// by construction: only the capture backend is replaced.
+pub(crate) fn start_offline_capture(
+    python: PathBuf,
+    decision: CaptureDecision,
+) -> Result<DesktopWorker, String> {
+    if decision != CaptureDecision::Approved {
+        return Err("screen sharing was not approved".into());
+    }
+    if !python.is_absolute() || !python.is_file() {
+        return Err("select a trusted absolute Python executable".into());
+    }
+    DesktopWorker::spawn_scoped(move |stop| {
+        let cancelled = || stop.load(Ordering::Acquire);
+        if cancelled() {
+            return Err("desktop startup cancelled".into());
+        }
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        drop(listener);
+        let owner = OwnedBrain::spawn_offline(&python, port)?;
+        let transport = owner.into_transport(STARTUP_BUDGET, cancelled)?;
+        if cancelled() {
+            return Err("desktop startup cancelled".into());
+        }
+        let apartment = Apartment::enter()?;
+        let (mut backends, _) = fakes::backends(None);
+        backends.capture = Box::new(win::capture::WinCapture::new(None)?);
+        let monitor = win::monitor::Monitor::start()?;
+        if cancelled() {
+            return Err("desktop startup cancelled".into());
+        }
+        let session = DesktopSession::start(
+            transport,
+            backends,
+            Mode::DryRun,
+            CaptureScope::FullScreen { display: 1 },
+            decision,
+            Box::new(move || monitor.drain()),
+        )?;
+        Ok((session, apartment))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +141,10 @@ mod tests {
 
     #[test]
     fn rejected_scope_never_starts_a_worker_or_child() {
+        assert!(matches!(
+            start_offline_capture(PathBuf::from("not-a-real-python.exe"), CaptureDecision::Denied),
+            Err(e) if e == "screen sharing was not approved"
+        ));
         assert!(matches!(
             start(launch(1), CaptureDecision::Denied),
             Err(e) if e == "screen sharing was not approved"
