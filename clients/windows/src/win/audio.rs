@@ -243,9 +243,7 @@ mod tests {
     fn denial_and_cancellation_precede_device_access() {
         assert!(record_local(AudioConsent::Denied, Duration::from_secs(1), || false).is_err());
         assert!(record_local(AudioConsent::Approved, Duration::from_secs(1), || true).is_err());
-        assert!(
-            record_until_release(AudioConsent::Approved, Duration::from_secs(1), || false, || true).is_err()
-        );
+        assert!(record_until_release(AudioConsent::Approved, Duration::from_secs(1), || false, || true).is_err());
         let pcm = LocalPcm::new(vec![0; 4800]).unwrap();
         assert!(play_local(AudioConsent::Denied, &pcm, || false).is_err());
         assert!(play_local(AudioConsent::Approved, &pcm, || true).is_err());

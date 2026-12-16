@@ -9,7 +9,16 @@ fn main() {
 
 #[cfg(windows)]
 fn main() {
-    if let Err(error) = app::run() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let python = match args.as_slice() {
+        [] => None,
+        [flag, path] if flag == "--local-stt" => Some(std::path::PathBuf::from(path)),
+        _ => {
+            eprintln!("usage: freefall-audio-preview [--local-stt ABSOLUTE_PYTHON]");
+            std::process::exit(2);
+        }
+    };
+    if let Err(error) = app::run(python) {
         eprintln!("local audio preview: {error}");
         std::process::exit(1);
     }
@@ -26,11 +35,12 @@ mod app {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, VK_SPACE};
     use windows::Win32::UI::WindowsAndMessaging::{
-        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetDlgItem, GetForegroundWindow,
-        GetMessageW, HMENU, IDC_ARROW, IDYES, KillTimer, LoadCursorW, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG,
-        MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CANCELMODE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_KEYDOWN, WM_KEYUP, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD,
-        WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetDlgItem,
+        ES_MULTILINE, ES_READONLY, GetForegroundWindow, GetMessageW, HMENU, IDC_ARROW, IDYES, KillTimer, LoadCursorW, MB_DEFBUTTON2,
+        MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW, SetTimer,
+        SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CANCELMODE,
+        WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_KEYDOWN, WM_KEYUP, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_SYSMENU,
+        WS_TABSTOP, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
 
@@ -38,6 +48,8 @@ mod app {
     const PLAY: i32 = 102;
     const STOP: i32 = 103;
     const STATUS: i32 = 104;
+    const TRANSCRIBE: i32 = 105;
+    const TRANSCRIPT: i32 = 106;
 
     #[derive(Default)]
     struct Ui {
@@ -46,6 +58,7 @@ mod app {
         closing: bool,
         armed: bool,
         held: bool,
+        python: Option<std::path::PathBuf>,
     }
 
     thread_local! {
@@ -53,24 +66,34 @@ mod app {
     }
 
     fn render(hwnd: HWND) {
-        let (record, play, status) = UI.with_borrow(|ui| {
+        let (record, play, transcribe, status, transcript) = UI.with_borrow(|ui| {
             let allowed = !ui.closing && !ui.prompting && !ui.held && !ui.preview.is_busy();
             let status = if ui.armed && !ui.held && !ui.preview.is_busy() {
                 "Armed. Hold Space in this window to record; release to finish."
             } else {
                 ui.preview.status
             };
-            (allowed && !ui.armed, allowed && !ui.armed && ui.preview.has_recording(), status)
+            (
+                allowed && !ui.armed,
+                allowed && !ui.armed && ui.preview.has_recording(),
+                allowed && !ui.armed && ui.preview.has_recording() && ui.python.is_some(),
+                status,
+                ui.preview.transcript.clone(),
+            )
         });
         // SAFETY: all controls belong to this window and thread.
         unsafe {
-            for (id, enabled) in [(RECORD, record), (PLAY, play), (STOP, true)] {
+            for (id, enabled) in [(RECORD, record), (PLAY, play), (TRANSCRIBE, transcribe), (STOP, true)] {
                 if let Ok(control) = GetDlgItem(Some(hwnd), id) {
                     let _ = EnableWindow(control, enabled);
                 }
             }
             let wide: Vec<u16> = status.encode_utf16().chain(Some(0)).collect();
             if let Ok(control) = GetDlgItem(Some(hwnd), STATUS) {
+                let _ = SetWindowTextW(control, PCWSTR(wide.as_ptr()));
+            }
+            let wide: Vec<u16> = transcript.encode_utf16().chain(Some(0)).collect();
+            if let Ok(control) = GetDlgItem(Some(hwnd), TRANSCRIPT) {
                 let _ = SetWindowTextW(control, PCWSTR(wide.as_ptr()));
             }
         }
@@ -88,7 +111,7 @@ mod app {
             render(hwnd);
             return;
         }
-        if id != RECORD && id != PLAY {
+        if !matches!(id, RECORD | PLAY | TRANSCRIBE) {
             return;
         }
         let allowed = UI.with_borrow_mut(|ui| {
@@ -97,7 +120,8 @@ mod app {
                 || ui.armed
                 || ui.held
                 || ui.preview.is_busy()
-                || (id == PLAY && !ui.preview.has_recording())
+                || (id != RECORD && !ui.preview.has_recording())
+                || (id == TRANSCRIBE && ui.python.is_none())
             {
                 return false;
             }
@@ -111,6 +135,10 @@ mod app {
         let text = if id == RECORD {
             w!(
                 "Arm local push-to-talk? Hold Space in this window to record the default microphone for up to 15 seconds; release to finish. Losing focus cancels. Audio stays in memory, never sent to cloud or files. Stop discards."
+            )
+        } else if id == TRANSCRIBE {
+            w!(
+                "Transcribe this recording using the installed local Whisper small model? Audio goes only to the authenticated local Python child. No download, remote model or automatic action."
             )
         } else {
             w!(
@@ -132,6 +160,12 @@ mod app {
                 if id == RECORD {
                     ui.preview.stop();
                     ui.armed = true;
+                } else if id == TRANSCRIBE {
+                    if let Some(python) = ui.python.clone() {
+                        if ui.preview.transcribe(python, AudioConsent::Approved).is_err() {
+                            ui.preview.status = "Local transcription could not start.";
+                        }
+                    }
                 } else if ui.preview.play(AudioConsent::Approved).is_err() {
                     ui.preview.status = "Audio operation could not start.";
                 }
@@ -229,7 +263,8 @@ mod app {
         }
     }
 
-    pub fn run() -> windows::core::Result<()> {
+    pub fn run(python: Option<std::path::PathBuf>) -> windows::core::Result<()> {
+        UI.with_borrow_mut(|ui| ui.python = python);
         // SAFETY: native UI on its owning thread; no audio device is opened
         // by window construction. The worker owns audio COM interfaces.
         unsafe {
@@ -252,7 +287,7 @@ mod app {
                 120,
                 120,
                 600,
-                220,
+                370,
                 None,
                 None,
                 Some(instance.into()),
@@ -299,6 +334,26 @@ mod app {
                     170,
                     34,
                     WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                ),
+                (
+                    w!("BUTTON"),
+                    w!("Transcribe locally"),
+                    TRANSCRIBE,
+                    16,
+                    146,
+                    170,
+                    34,
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                ),
+                (
+                    w!("EDIT"),
+                    w!(""),
+                    TRANSCRIPT,
+                    16,
+                    192,
+                    534,
+                    105,
+                    WS_BORDER.0 | WS_TABSTOP.0 | ES_MULTILINE as u32 | ES_READONLY as u32,
                 ),
             ] {
                 CreateWindowExW(

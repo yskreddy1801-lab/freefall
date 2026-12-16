@@ -533,3 +533,20 @@ recording. The separate playback consent remains. Tests exercise successful
 release, denial, cancellation and expired lease without hardware. No global
 hotkey, no file output, no cloud audio. Physical hardware, actual native
 hold UI behavior and speech/live transport still need validation.
+
+### Authenticated on-device speech preview
+
+CI 49749731667 passed 76 Windows library tests and private-cloud local
+fixture regression. Applied 4 rustfmt hunks. The local audio preview
+accepts --local-stt ABSOLUTE_PYTHON, enabling a separate Transcribe locally
+button after recording. The user approves before one-shot transfer to an
+owned PID-verified loopback child. Fixed whisper:small, existing local-stt
+extra and preinstalled SHA-256-pinned model files; model files are checked
+before use. Install prerequisites explicitly using the project's
+freefall speech-model install whisper:small and local-stt extra. No
+automatic downloads, remote speech service or planner. Chunked PCM16
+(24 kHz mono, 15-second max), strict sequence/size validation, one utterance,
+bounded response and cancellation by owned-child teardown. Transcript is
+for review only. Fixture child tests validate IPC without model weights
+or hardware; the real ONNX inference and native UI remain unvalidated.
+No live voice or cloud audio enabled. No OS-level network sandbox.

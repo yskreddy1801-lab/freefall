@@ -122,6 +122,12 @@ impl OwnedBrain {
         Ok(Self { child, token, port })
     }
 
+    pub(crate) fn spawn_speech(python: &Path, port: u16, fixture: bool) -> Result<Self, String> {
+        let token = credential()?;
+        let child = BrainProcess::spawn_speech(python, port, &token, fixture).map_err(|e| e.to_string())?;
+        Ok(Self { child, token, port })
+    }
+
     pub(crate) fn spawn_cloud(
         python: &Path,
         port: u16,

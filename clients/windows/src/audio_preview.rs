@@ -1,8 +1,8 @@
 //! Local audio preview lifecycle. Worker owns its recording or playback;
 //! Stop discards it, even if completion races with cancellation.
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 #[cfg(any(windows, test))]
 use std::thread;
 use std::thread::JoinHandle;
@@ -50,13 +50,14 @@ pub enum Phase {
     Recording,
     Recorded,
     Playing,
+    Transcribing,
     Stopping,
     Faulted,
 }
 
 struct Job {
     cancel: Arc<AtomicBool>,
-    thread: JoinHandle<Result<Option<LocalPcm>, String>>,
+    thread: JoinHandle<Result<(LocalPcm, Option<String>), String>>,
 }
 
 pub struct Preview {
@@ -65,6 +66,7 @@ pub struct Preview {
     hold: Option<Arc<Hold>>,
     pub phase: Phase,
     pub status: &'static str,
+    pub transcript: String,
 }
 
 impl Default for Preview {
@@ -75,6 +77,7 @@ impl Default for Preview {
             hold: None,
             phase: Phase::Idle,
             status: "Local audio only. No microphone is open.",
+            transcript: String::new(),
         }
     }
 }
@@ -92,7 +95,7 @@ impl Preview {
     fn launch(
         &mut self,
         phase: Phase,
-        task: impl FnOnce(Arc<AtomicBool>) -> Result<Option<LocalPcm>, String> + Send + 'static,
+        task: impl FnOnce(Arc<AtomicBool>) -> Result<(LocalPcm, Option<String>), String> + Send + 'static,
     ) -> Result<(), String> {
         if self.is_busy() {
             return Err("stop the current audio operation first".into());
@@ -107,6 +110,8 @@ impl Preview {
         self.phase = phase;
         self.status = if phase == Phase::Recording {
             "Recording locally for up to five seconds. Stop discards."
+        } else if phase == Phase::Transcribing {
+            "Transcribing on this computer. Stop cancels and discards."
         } else {
             "Playing local recording. Stop cancels and discards."
         };
@@ -123,7 +128,8 @@ impl Preview {
             return Err("recording requires approval and an idle audio worker".into());
         }
         self.pcm = None;
-        self.launch(Phase::Recording, move |stop| record(stop).map(Some))
+        self.transcript.clear();
+        self.launch(Phase::Recording, move |stop| record(stop).map(|pcm| (pcm, None)))
     }
 
     #[cfg(any(windows, test))]
@@ -138,7 +144,7 @@ impl Preview {
         let pcm = self.pcm.take().ok_or("no local recording")?;
         self.launch(Phase::Playing, move |stop| {
             play(&pcm, stop)?;
-            Ok(Some(pcm))
+            Ok((pcm, None))
         })
     }
 
@@ -185,6 +191,19 @@ impl Preview {
         })
     }
 
+    #[cfg(windows)]
+    pub fn transcribe(&mut self, python: std::path::PathBuf, consent: AudioConsent) -> Result<(), String> {
+        if consent != AudioConsent::Approved || self.is_busy() {
+            return Err("local transcription requires approval and an idle audio worker".into());
+        }
+        let pcm = self.pcm.take().ok_or("no local recording")?;
+        self.transcript.clear();
+        self.launch(Phase::Transcribing, move |stop| {
+            let text = crate::desktop_speech::transcribe(&python, &pcm, consent, || stop.load(Ordering::Acquire))?;
+            Ok((pcm, Some(text)))
+        })
+    }
+
     pub fn end_hold(&mut self) {
         if let Some(hold) = &self.hold {
             hold.released.store(true, Ordering::Release);
@@ -195,6 +214,7 @@ impl Preview {
     pub fn stop(&mut self) {
         self.hold = None;
         self.pcm = None;
+        self.transcript.clear();
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Release);
             self.phase = Phase::Stopping;
@@ -221,13 +241,23 @@ impl Preview {
             return;
         }
         match result {
-            Ok(Ok(Some(pcm))) => {
+            Ok(Ok((pcm, text))) => {
                 self.pcm = Some(pcm);
                 self.phase = Phase::Recorded;
-                self.status = "Local recording ready. Play or discard.";
+                self.status = if let Some(text) = text {
+                    self.transcript = text;
+                    if self.transcript.is_empty() {
+                        "No speech heard. Record again."
+                    } else {
+                        "Local transcript ready. Review it; nothing was executed."
+                    }
+                } else {
+                    "Local recording ready. Play, transcribe or discard."
+                };
             }
             _ => {
                 self.pcm = None;
+                self.transcript.clear();
                 self.phase = Phase::Faulted;
                 self.status = "Audio unavailable or failed. No recording retained.";
             }

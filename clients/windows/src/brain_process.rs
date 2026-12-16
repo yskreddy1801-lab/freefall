@@ -66,6 +66,22 @@ impl BrainProcess {
     /// normal user configuration or a provider selected by the environment.
     #[cfg(windows)]
     pub(crate) fn spawn_offline(python: &Path, port: u16, token: &str) -> io::Result<Self> {
+        Self::spawn_local(python, port, token, "freefall.desktop_offline", None)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn spawn_speech(python: &Path, port: u16, token: &str, fixture: bool) -> io::Result<Self> {
+        Self::spawn_local(
+            python,
+            port,
+            token,
+            "freefall.desktop_speech",
+            fixture.then_some("--fixture"),
+        )
+    }
+
+    #[cfg(windows)]
+    fn spawn_local(python: &Path, port: u16, token: &str, module: &str, flag: Option<&str>) -> io::Result<Self> {
         if !python.is_absolute() || !python.is_file() || port == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -74,7 +90,7 @@ impl BrainProcess {
         }
         let mut command = Command::new(python);
         command
-            .args(["-I", "-B", "-u", "-m", "freefall.desktop_offline", "--port"])
+            .args(["-I", "-B", "-u", "-m", module, "--port"])
             .arg(port.to_string())
             .env_clear()
             .env("FREEFALL_DESKTOP_SESSION_TOKEN", token)
@@ -82,6 +98,9 @@ impl BrainProcess {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if let Some(flag) = flag {
+            command.arg(flag);
+        }
         // Required Windows runtime/profile/temp variables only. No provider
         // keys, FREEFALL settings, PATH lookup or scripted fake overrides.
         for name in [

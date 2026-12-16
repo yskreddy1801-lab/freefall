@@ -31,6 +31,8 @@ pub mod desktop_provider;
 #[cfg(windows)]
 pub mod desktop_runtime;
 pub mod desktop_session;
+#[cfg(windows)]
+mod desktop_speech;
 pub mod desktop_worker;
 pub mod frame;
 pub mod hooks;
