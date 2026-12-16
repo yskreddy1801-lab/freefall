@@ -11,9 +11,7 @@ fn main() {
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (python, local_device, cloud) = match args.as_slice() {
-        [flag, python] if flag == "--fixture" || flag == "--local-device" => {
-            (python, flag == "--local-device", None)
-        }
+        [flag, python] if flag == "--fixture" || flag == "--local-device" => (python, flag == "--local-device", None),
         [flag, python, model] if flag == "--cloud-vault" => {
             let Some(model) = model.to_str() else {
                 std::process::exit(2);
@@ -25,7 +23,9 @@ fn main() {
             (python, false, Some(model.to_owned()))
         }
         _ => {
-            eprintln!("usage: freefall-live-window --fixture | --local-device ABSOLUTE_PYTHON | --cloud-vault ABSOLUTE_PYTHON openai-realtime:MODEL");
+            eprintln!(
+                "usage: freefall-live-window --fixture | --local-device ABSOLUTE_PYTHON | --cloud-vault ABSOLUTE_PYTHON openai-realtime:MODEL"
+            );
             std::process::exit(2);
         }
     };
@@ -53,12 +53,12 @@ mod app {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_MULTILINE, ES_READONLY, GetDlgItem,
-        GetForegroundWindow, GetMessageW, HMENU, IDC_ARROW, IDYES, IsDialogMessageW, KillTimer, LoadCursorW,
-        MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
-        SetTimer, SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE,
-        WM_CANCELMODE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_SYSMENU,
-        WS_TABSTOP, WS_VISIBLE,
+        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_MULTILINE,
+        ES_READONLY, GetDlgItem, GetForegroundWindow, GetMessageW, HMENU, IDC_ARROW, IDYES, IsDialogMessageW,
+        KillTimer, LoadCursorW, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW, PostQuitMessage,
+        RegisterClassW, SW_SHOW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
+        WM_ACTIVATE, WM_CANCELMODE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION,
+        WS_CHILD, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
 
@@ -161,21 +161,25 @@ mod app {
             None
         };
         let cloud_consent = provider.as_ref().and_then(|p| p.live_disclosure().ok()).map(|text| {
-            let message = format!("{text} Up to five seconds of microphone capture. Use headphones. Stop or leave this window to cancel.");
+            let message = format!(
+                "{text} Up to five seconds of microphone capture. Use headphones. Stop or leave this window to cancel."
+            );
             message.encode_utf16().chain(Some(0)).collect::<Vec<_>>()
         });
         let mic = if let Some(wide) = cloud_consent.as_ref() {
             approval(hwnd, PCWSTR(wide.as_ptr()))
         } else {
             approval(
-            hwnd,
-            if device {
-                w!(
-                    "Open the default microphone for up to five seconds? PCM goes only to the owned local fake LiveAgent. No screen, cloud, files or real AI. Use headphones."
-                )
-            } else {
-                w!("Run the synthetic local Live fixture? No microphone, speaker, screen or cloud will be accessed.")
-            },
+                hwnd,
+                if device {
+                    w!(
+                        "Open the default microphone for up to five seconds? PCM goes only to the owned local fake LiveAgent. No screen, cloud, files or real AI. Use headphones."
+                    )
+                } else {
+                    w!(
+                        "Run the synthetic local Live fixture? No microphone, speaker, screen or cloud will be accessed."
+                    )
+                },
             )
         };
         let allowed = UI.with_borrow(|ui| !ui.revoked && !ui.closing);
@@ -185,7 +189,9 @@ mod app {
                 || approval(
                     hwnd,
                     if provider.is_some() {
-                        w!("Play OpenAI Realtime voice responses through the default speakers? Nearby people may hear them. Stop or leaving the window cancels.")
+                        w!(
+                            "Play OpenAI Realtime voice responses through the default speakers? Nearby people may hear them. Stop or leaving the window cancels."
+                        )
                     } else {
                         w!(
                             "Play quiet synthetic response tones through the default speakers? This is a diagnostic, not AI speech. Stop or leaving the window cancels."
@@ -197,9 +203,11 @@ mod app {
             ui.prompting = false;
             if mic && speaker && !ui.revoked && !ui.closing && foreground {
                 let result = if let Some(provider) = provider {
-                    ui.session.start_cloud(python, provider, AudioConsent::Approved, AudioConsent::Approved)
+                    ui.session
+                        .start_cloud(python, provider, AudioConsent::Approved, AudioConsent::Approved)
                 } else {
-                    ui.session.start(python, device, AudioConsent::Approved, AudioConsent::Approved)
+                    ui.session
+                        .start(python, device, AudioConsent::Approved, AudioConsent::Approved)
                 };
                 if result.is_err() {
                     ui.session.status = "Could not start approved Live session.".into();
@@ -291,7 +299,11 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                if external { w!("Freefall — OpenAI Realtime audio only") } else { w!("Freefall — local Live diagnostic") },
+                if external {
+                    w!("Freefall — OpenAI Realtime audio only")
+                } else {
+                    w!("Freefall — local Live diagnostic")
+                },
                 WS_CAPTION | WS_SYSMENU,
                 120,
                 120,
