@@ -109,6 +109,7 @@ impl BrainProcess {
         token: &str,
         provider: &crate::desktop_provider::PreparedProvider,
         launch_only: bool,
+        private_app: Option<&str>,
     ) -> io::Result<Self> {
         if !python.is_absolute() || !python.is_file() || port == 0 {
             return Err(io::Error::new(
@@ -132,6 +133,9 @@ impl BrainProcess {
             .stderr(Stdio::null());
         if launch_only {
             command.arg("--launch-only");
+        }
+        if let Some(name) = private_app {
+            command.arg("--private-app").arg(name);
         }
         Ok(Self {
             child: command.spawn()?,

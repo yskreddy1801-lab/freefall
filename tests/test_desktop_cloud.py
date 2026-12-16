@@ -2,11 +2,12 @@
 
 import asyncio
 import json
+import struct
 
 import httpx
 import pytest
 
-from freefall.desktop_cloud import checked_message, session_data
+from freefall.desktop_cloud import PrivateFrames, checked_message, session_data
 from freefall.desktop_cloud_http import DesktopCloudProvider
 from freefall.desktop_provider import prepare
 from freefall.providers.base import ProviderError
@@ -116,3 +117,46 @@ def test_launch_only_rejects_model_requests():
         checked_message(msg, launch_only=True)
     assert json.loads(checked_message(msg))["data"] == {"text": "test request"}
     assert checked_message(b"\x01test", launch_only=True) == b"\x01test"
+
+
+def test_private_session_requires_exact_approved_app():
+    data = {
+        "mode": "dry-run",
+        "modes": ["dry-run"],
+        "platform": "windows",
+        "input_backend": "dry-run",
+        "displays": [{"id": 1}],
+        "target_app": "fixture.exe",
+    }
+
+    def create(**updates):
+        return session_data(json.dumps({"type": "session.create", "data": data | updates}), private_app="fixture.exe")
+
+    assert create()["capture"] == "app"
+    for updates in [{"target_app": None}, {"target_app": "other.exe"}, {"capture": "screen"}]:
+        with pytest.raises(ValueError):
+            create(**updates)
+
+
+def test_private_frame_requires_matching_metadata():
+    def check(kind, data):
+        return checked_message(json.dumps({"type": kind, "data": data}), private_app="fixture.exe")
+
+    frame = struct.pack(">BdI", 1, 1.0, 7) + b"fixture"
+    meta = {"seq": 7, "display": 1, "region": [0, 0, 100, 100], "windows": 1}
+    frames = PrivateFrames()
+    assert frames.accept(frame) == ()
+    for update in [{"region": None}, {"windows": 0}, {"display": 2}]:
+        with pytest.raises(ValueError):
+            check("media.frame.meta", meta | update)
+    with pytest.raises(ValueError):
+        frames.accept(check("media.frame.meta", meta | {"seq": 8}))
+    with pytest.raises(ValueError):
+        frames.accept(check("input.text.append", {"text": "test"}))
+    accepted = check("media.frame.meta", meta)
+    assert frames.accept(accepted) == (frame, accepted)
+    assert frames.accept(check("ax.elements", {"elements": []})) == ()
+    with pytest.raises(ValueError):
+        check("ax.elements", {"elements": [{"value": "secret"}]})
+    with pytest.raises(ValueError):
+        frames.accept(frame)

@@ -16,7 +16,8 @@ fn safe_label(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 1024
         && !s.chars().any(|c| {
-            c.is_control() || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            c.is_control()
+                || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         })
 }
 
@@ -32,7 +33,19 @@ impl PrivateApp {
     pub fn disclosure(&self) -> String {
         format!(
             "Share only windows owned by {} (PID {}) on the primary display, with the local offline brain?\nExecutable: {}\nOther windows are excluded; visible secrets within this app can still be captured. No cloud provider, real input or microphone. If this app exits, is minimized, or is no longer capturable, sharing stops. Stop or Close ends the session; Esc twice may not reach elevated windows. Start private sharing?",
-            self.name, self.pid(), self.image
+            self.name,
+            self.pid(),
+            self.image
+        )
+    }
+
+    pub fn cloud_disclosure(&self, provider: &crate::desktop_provider::PreparedProvider) -> String {
+        format!(
+            "{} Share ONLY windows directly owned by {} (PID {}) on the primary display.\nExecutable: {}\nOther applications and shared-host windows are excluded. Visible secrets in this app may be sent with your request. OpenRouter may route data downstream. No microphone or real input. Stop or Close ends sharing; Esc twice may not reach elevated windows. Charges and retention apply; sent data cannot be recalled. Start private cloud sharing?",
+            provider.disclosure(),
+            self.name,
+            self.pid(),
+            self.image
         )
     }
 
@@ -41,7 +54,10 @@ impl PrivateApp {
         if probe::start_time(self.pid()) != Some(self.binding.start_time) {
             return Err("selected application exited; reopen the picker".into());
         }
-        if !probe::windows().iter().any(|(_, w)| w.owner == self.binding && w.on_screen) {
+        if !probe::windows()
+            .iter()
+            .any(|(_, w)| w.owner == self.binding && w.on_screen)
+        {
             return Err("selected application has no visible window".into());
         }
         Ok(CaptureScope::Private {
@@ -81,7 +97,12 @@ pub fn snapshot() -> Vec<PrivateApp> {
             image,
         });
     }
-    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.pid().cmp(&b.pid())));
+    apps.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then(a.pid().cmp(&b.pid()))
+    });
     apps
 }
 

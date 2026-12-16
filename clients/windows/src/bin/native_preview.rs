@@ -10,7 +10,9 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let private = args.first().is_some_and(|arg| arg == "--offline-private");
+    let private = args
+        .first()
+        .is_some_and(|arg| arg == "--offline-private" || arg == "--cloud-vault-private");
     let (python, capture, cloud, vault) = match args.as_slice() {
         [] => (None, false, None, false),
         [flag, path] if flag == "--offline-brain" => (Some(std::path::PathBuf::from(path)), false, None, false),
@@ -29,7 +31,9 @@ fn main() {
             spec.to_str().map(str::to_owned),
             true,
         ),
-        [flag, path, spec] if flag == "--cloud-vault-capture" && spec.to_str().is_some() => (
+        [flag, path, spec]
+            if (flag == "--cloud-vault-capture" || flag == "--cloud-vault-private") && spec.to_str().is_some() =>
+        (
             Some(std::path::PathBuf::from(path)),
             true,
             spec.to_str().map(str::to_owned),
@@ -41,6 +45,7 @@ fn main() {
             eprintln!("       freefall-native-preview --cloud-synthetic ABSOLUTE_PYTHON VENDOR:MODEL");
             eprintln!("       freefall-native-preview --cloud-vault-synthetic ABSOLUTE_PYTHON VENDOR:MODEL");
             eprintln!("       freefall-native-preview --cloud-vault-capture ABSOLUTE_PYTHON VENDOR:MODEL");
+            eprintln!("       freefall-native-preview --cloud-vault-private ABSOLUTE_PYTHON VENDOR:MODEL");
             std::process::exit(2);
         }
     };
@@ -65,12 +70,13 @@ mod app {
     use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
     use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        BN_CLICKED, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CBS_DROPDOWNLIST, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL,
-        ES_MULTILINE, ES_READONLY, GetDlgItem, GetMessageW, GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW,
-        IDYES, IsDialogMessageW, KillTimer, LoadCursorW, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW,
-        PostQuitMessage, RegisterClassW, SW_SHOW, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION,
-        WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+        BN_CLICKED, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CBS_DROPDOWNLIST, CreateWindowExW, DefWindowProcW,
+        DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, ES_MULTILINE, ES_READONLY, GetDlgItem, GetMessageW,
+        GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW, IDYES, IsDialogMessageW, KillTimer, LoadCursorW,
+        MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
+        SendMessageW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE,
+        WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU,
+        WS_TABSTOP, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
 
@@ -165,7 +171,12 @@ mod app {
         if index < 0 {
             return Err("select an application first".into());
         }
-        UI.with_borrow(|ui| ui.apps.get(index as usize).cloned().ok_or("invalid application selection".into()))
+        UI.with_borrow(|ui| {
+            ui.apps
+                .get(index as usize)
+                .cloned()
+                .ok_or("invalid application selection".into())
+        })
     }
 
     fn command(hwnd: HWND, id: i32) {
@@ -176,7 +187,13 @@ mod app {
                         return None;
                     }
                     ui.prompting = true;
-                    Some((ui.offline_python.clone(), ui.capture, ui.cloud.clone(), ui.vault, ui.private))
+                    Some((
+                        ui.offline_python.clone(),
+                        ui.capture,
+                        ui.cloud.clone(),
+                        ui.vault,
+                        ui.private,
+                    ))
                 });
                 let Some((python, capture, cloud, vault, private)) = selection else {
                     return;
@@ -210,7 +227,11 @@ mod app {
                 };
                 let cloud_text: Vec<u16>;
                 let disclosure = if let Some(app) = &app {
-                    cloud_text = app.disclosure().encode_utf16().chain(Some(0)).collect();
+                    let text = match &prepared {
+                        Some(provider) => app.cloud_disclosure(provider),
+                        None => app.disclosure(),
+                    };
+                    cloud_text = text.encode_utf16().chain(Some(0)).collect();
                     PCWSTR(cloud_text.as_ptr())
                 } else if let Some(provider) = &prepared {
                     let scope = if capture {
@@ -241,7 +262,9 @@ mod app {
                     MessageBoxW(
                         Some(hwnd),
                         disclosure,
-                        if private {
+                        if private && cloud.is_some() {
+                            w!("Freefall private cloud sharing")
+                        } else if private {
                             w!("Freefall private application sharing")
                         } else if capture && cloud.is_some() {
                             w!("Freefall cloud screen sharing")
@@ -261,25 +284,31 @@ mod app {
                 }
                 UI.with_borrow_mut(|ui| {
                     if let Some(app) = app {
-                        return match python {
-                            Some(path) => ui.preview.start_offline_private(path, app, CaptureDecision::Approved),
-                            None => Err("trusted Python executable required".into()),
+                        return match (python, prepared) {
+                            (Some(path), Some(provider)) if vault => {
+                                ui.preview.start_cloud_private(path, provider, app, CaptureDecision::Approved)
+                            }
+                            (Some(_), Some(_)) => Err("private cloud sharing requires Windows vault mode".into()),
+                            (Some(path), None) => ui.preview.start_offline_private(path, app, CaptureDecision::Approved),
+                            (None, _) => Err("trusted Python executable required".into()),
                         };
                     }
                     match (python, prepared) {
-                    (Some(path), Some(provider)) if capture && vault => {
-                        ui.preview
-                            .start_cloud_capture(path, provider, CaptureDecision::Approved)
-                    }
-                    (Some(_), Some(_)) if capture => Err("real cloud capture requires Windows vault mode".into()),
-                    (Some(path), Some(provider)) => {
-                        ui.preview
-                            .start_cloud_synthetic(path, provider, CaptureDecision::Approved)
-                    }
-                    (Some(path), None) if capture => ui.preview.start_offline_capture(path, CaptureDecision::Approved),
-                    (Some(path), None) => ui.preview.start_offline(path, true),
-                    (None, None) => ui.preview.start(true),
-                    (None, Some(_)) => Err("trusted Python executable required".into()),
+                        (Some(path), Some(provider)) if capture && vault => {
+                            ui.preview
+                                .start_cloud_capture(path, provider, CaptureDecision::Approved)
+                        }
+                        (Some(_), Some(_)) if capture => Err("real cloud capture requires Windows vault mode".into()),
+                        (Some(path), Some(provider)) => {
+                            ui.preview
+                                .start_cloud_synthetic(path, provider, CaptureDecision::Approved)
+                        }
+                        (Some(path), None) if capture => {
+                            ui.preview.start_offline_capture(path, CaptureDecision::Approved)
+                        }
+                        (Some(path), None) => ui.preview.start_offline(path, true),
+                        (None, None) => ui.preview.start(true),
+                        (None, Some(_)) => Err("trusted Python executable required".into()),
                     }
                 })
             }
@@ -413,7 +442,9 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                if private {
+                if private && cloud_mode {
+                    w!("Freefall — private cloud sharing")
+                } else if private {
                     w!("Freefall — private application sharing")
                 } else if capture && cloud_mode {
                     w!("Freefall — cloud screen sharing")
@@ -433,7 +464,9 @@ mod app {
             child(
                 hwnd,
                 w!("STATIC"),
-                if private {
+                if private && cloud_mode {
+                    w!("PRIVATE CLOUD — selected application only; Stop to end")
+                } else if private {
                     w!("PRIVATE — selected application only; local offline brain")
                 } else if cloud_mode && capture {
                     w!("CLOUD SCREEN SHARING — entire primary display; Stop to end")

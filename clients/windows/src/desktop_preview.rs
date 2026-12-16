@@ -26,6 +26,7 @@ pub struct Preview {
     offline: bool,
     cloud: bool,
     cloud_capture: bool,
+    cloud_private: bool,
     pub phase: Phase,
     pub busy: bool,
     pub status: String,
@@ -39,6 +40,7 @@ impl Default for Preview {
             offline: false,
             cloud: false,
             cloud_capture: false,
+            cloud_private: false,
             phase: Phase::Idle,
             busy: false,
             status: "Start a simulated session.".into(),
@@ -236,11 +238,31 @@ impl Preview {
         Ok(())
     }
 
+    #[cfg(windows)]
+    pub fn start_cloud_private(
+        &mut self,
+        python: std::path::PathBuf,
+        provider: crate::desktop_provider::PreparedProvider,
+        app: crate::private_apps::PrivateApp,
+        decision: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_cloud_private(python, provider, app, decision)?;
+        self.install(worker, true);
+        self.cloud = true;
+        self.cloud_private = true;
+        self.status = "Opening approved private cloud session.".into();
+        Ok(())
+    }
+
     fn install(&mut self, worker: DesktopWorker, offline: bool) {
         self.worker = Some(worker);
         self.offline = offline;
         self.cloud = false;
         self.cloud_capture = false;
+        self.cloud_private = false;
         self.phase = Phase::Starting;
         self.busy = false;
         self.status = if offline {
@@ -306,7 +328,9 @@ impl Preview {
             }
             if self.phase == Phase::Starting && update.frame_available {
                 self.phase = Phase::Ready;
-                self.status = if self.cloud_capture {
+                self.status = if self.cloud_private {
+                    "Private cloud ready. Selected application only."
+                } else if self.cloud_capture {
                     "Cloud capture ready. Primary display is shared."
                 } else if self.cloud {
                     "Cloud test ready. Only synthetic images are used."

@@ -463,3 +463,22 @@ full paths are transmitted to the brain. A regression test selects the
 actual fixture, denies then approves, checks first frame, kills the
 fixture and verifies fault/old-binding rejection. GUI dropdown smoke and
 private cloud protocol/consent remain later gates. No new dependencies.
+
+### Private cloud preview (experimental)
+
+CI 49745791443 passed 67 Windows library tests, the isolated private picker
+fixture capture/target-exit test, two real cloud launch-only sessions and
+native cloud consent smoke. Applied 10 previous rustfmt hunks. New mode
+--cloud-vault-private ABSOLUTE_PYTHON VENDOR:MODEL binds the approved app
+snapshot and provider credential, displays exact scope and endpoint, and
+checks the process identity again before constructing per-window WGC.
+Only directly owned windows on primary display are eligible in cloud
+private mode; hosted Store frames are excluded. No real AX or input.
+Python accepts only the approved basename and app scope, stages one
+binary frame until matching private metadata arrives, rejects scope
+changes, and discards only empty synthetic AX tables. Native capture
+ownership is the privacy boundary; server metadata cannot prove pixels.
+New opt-in actual fixture/child test runs launch-only, observes repeated
+frames and target exit; no model requests, credentials or frame artifacts.
+Actual vendor responses, private native GUI automation and physical
+machine acceptance remain unvalidated. No new dependencies.

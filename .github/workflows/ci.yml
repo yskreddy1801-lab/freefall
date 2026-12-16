@@ -143,6 +143,10 @@ jobs:
           [ -n "$FREEFALL_PYTHON" ] || exit 1
           export FREEFALL_PYTHON
           rustup run "$RUST_TOOLCHAIN" cargo test --locked --manifest-path clients/Cargo.toml -p freefall-windows --lib desktop_runtime::tests::cloud_real_capture_launch_only_restarts -- --exact --nocapture --test-threads=1
+          rustup run "$RUST_TOOLCHAIN" cargo build --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-fixture
+          FREEFALL_FIXTURE="$(pwd)/clients/target/debug/freefall-fixture.exe"
+          export FREEFALL_FIXTURE
+          rustup run "$RUST_TOOLCHAIN" cargo test --locked --manifest-path clients/Cargo.toml -p freefall-windows --lib desktop_runtime::tests::cloud_private_launch_only_stops_on_target_exit -- --exact --nocapture --test-threads=1
       - name: Windows end to end on the runner's desktop (fixture app, UI Automation, capture, hooks)
         # Keep this gate independent of the GUI smoke test result.
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.windows-client-tests.outcome == 'success' }}
