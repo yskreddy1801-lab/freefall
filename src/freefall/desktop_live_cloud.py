@@ -147,7 +147,10 @@ class CloudHub(Hub):
             async with asyncio.timeout(35):
                 session_data(await ws.recv())
                 await emit(ws, "session.created", provider=self.spec)
-                if json.loads(await ws.recv()) != {"type": "live.start", "data": {"provider": self.spec, "speak": True}}:
+                if json.loads(await ws.recv()) != {
+                    "type": "live.start",
+                    "data": {"provider": self.spec, "speak": True},
+                }:
                     raise ValueError("approved Live selection required")
                 backend = self.backend_factory()
                 await backend.connect("", [])
