@@ -29,6 +29,10 @@ path = "src/bin/audio_preview.rs"
 name = "freefall-live-preview"
 path = "src/bin/live_preview.rs"
 
+[[bin]]
+name = "freefall-live-window"
+path = "src/bin/live_window.rs"
+
 [dependencies]
 freefall-client-core.workspace = true
 serde_json.workspace = true

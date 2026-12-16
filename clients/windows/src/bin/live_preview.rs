@@ -24,13 +24,19 @@ fn main() {
         return;
     }
     let [flag, python] = args.as_slice() else {
-        eprintln!("usage: freefall-live-preview --fixture ABSOLUTE_PYTHON | --local-duplex ABSOLUTE_PYTHON | --local-mic | --local-speaker");
+        eprintln!(
+            "usage: freefall-live-preview --fixture ABSOLUTE_PYTHON | --local-duplex ABSOLUTE_PYTHON | --local-mic | --local-speaker"
+        );
         std::process::exit(2);
     };
     if flag == "--local-duplex" {
         let result = (|| {
-            approve("Open the default microphone for five seconds and send audio to the owned local fake LiveAgent? No cloud, screen or files. Use headphones to avoid feedback.")?;
-            approve("Play the fake agent's quiet diagnostic tones on the default speakers? This is not real AI speech. Ctrl+C exits.")?;
+            approve(
+                "Open the default microphone for five seconds and send audio to the owned local fake LiveAgent? No cloud, screen or files. Use headphones to avoid feedback.",
+            )?;
+            approve(
+                "Play the fake agent's quiet diagnostic tones on the default speakers? This is not real AI speech. Ctrl+C exits.",
+            )?;
             freefall_windows::duplex_live::run_local_device(
                 std::path::Path::new(python),
                 freefall_windows::audio::AudioConsent::Approved,
@@ -39,7 +45,10 @@ fn main() {
             )
         })();
         match result {
-            Ok(p) => println!("Local duplex diagnostic completed: {} replies, {} voice packets.", p.final_replies, p.voice_frames),
+            Ok(p) => println!(
+                "Local duplex diagnostic completed: {} replies, {} voice packets.",
+                p.final_replies, p.voice_frames
+            ),
             Err(error) => {
                 eprintln!("Local duplex diagnostic: {error}");
                 std::process::exit(1);

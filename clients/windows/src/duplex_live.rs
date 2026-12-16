@@ -45,17 +45,8 @@ pub fn run_local_device(
         speaker,
         true,
         cancelled,
-        |stop, emit| {
-            crate::win::audio::stream_capture(
-                microphone,
-                CAPTURE_TIME,
-                || stop.load(Ordering::Acquire),
-                emit,
-            )
-        },
-        |_, queue| {
-            crate::win::audio::stream_playback(speaker, queue, PLAYBACK_TIME, || false)
-        },
+        |stop, emit| crate::win::audio::stream_capture(microphone, CAPTURE_TIME, || stop.load(Ordering::Acquire), emit),
+        |_, queue| crate::win::audio::stream_playback(speaker, queue, PLAYBACK_TIME, || false),
     )
 }
 
@@ -81,6 +72,9 @@ fn run_duplex(
         OwnedBrain::spawn_live_fixture(python, port)?
     };
     let mut transport = owner.into_transport(Duration::from_secs(20), &cancelled)?;
+    if cancelled() {
+        return Err("local Live startup cancelled".into());
+    }
     transport.send_text(
         json!({"type":"session.create","data":{
             "mode":"dry-run","modes":["dry-run"],"platform":"windows","input_backend":"dry-run",
@@ -108,7 +102,10 @@ fn run_duplex(
     let queue = PlaybackQueue::default();
     let (tx, rx) = sync_channel::<Vec<u8>>(INPUT_CAPACITY);
     thread::scope(|scope| {
-        let cleanup = Cleanup { stop: &stop, queue: &queue };
+        let cleanup = Cleanup {
+            stop: &stop,
+            queue: &queue,
+        };
         let stop_ref = &stop;
         let queue_ref = &queue;
         let capture_thread = scope.spawn(move || {
@@ -119,11 +116,12 @@ fn run_duplex(
                 if pcm.len() != CHUNK_BYTES {
                     return Err("invalid Live capture chunk".into());
                 }
-                tx.try_send(pcm).map_err(|_| "Live capture queue unavailable or full".into())
+                tx.try_send(pcm)
+                    .map_err(|_| "Live capture queue unavailable or full".into())
             })
         });
         let playback_thread = scope.spawn(move || playback(stop_ref, queue_ref));
-        let outcome = (|| {
+        let outcome: Result<(), String> = (|| {
             let start = Instant::now();
             let deadline = start + Duration::from_secs(10);
             let mut seq = 0u32;
@@ -157,11 +155,17 @@ fn run_duplex(
                         capture_end.get_or_insert_with(Instant::now);
                     }
                 }
+                if cancelled() {
+                    return Err("local Live cancelled".into());
+                }
                 match transport.recv(Duration::from_millis(15))? {
                     Some(Incoming::Text(text)) => state.text(&text)?,
                     Some(Incoming::Binary(bytes)) => state.voice(&bytes)?,
                     Some(Incoming::Closed) => return Err("local Live child closed".into()),
                     None => {}
+                }
+                if cancelled() {
+                    return Err("local Live cancelled".into());
                 }
                 if state.voice_generation() != generation {
                     queue.interrupt()?;
@@ -215,7 +219,13 @@ mod tests {
     #[test]
     fn denial_precedes_child_or_devices() {
         assert!(
-            run_local_device(Path::new("missing"), AudioConsent::Denied, AudioConsent::Approved, || false).is_err()
+            run_local_device(
+                Path::new("missing"),
+                AudioConsent::Denied,
+                AudioConsent::Approved,
+                || false
+            )
+            .is_err()
         );
     }
 
@@ -234,7 +244,13 @@ mod tests {
             |stop, emit| {
                 let tone = 2000i16.to_le_bytes().repeat(2400);
                 for _ in 0..2 {
-                    for pcm in [tone.clone(), vec![0; CHUNK_BYTES], vec![0; CHUNK_BYTES], vec![0; CHUNK_BYTES], vec![0; CHUNK_BYTES]] {
+                    for pcm in [
+                        tone.clone(),
+                        vec![0; CHUNK_BYTES],
+                        vec![0; CHUNK_BYTES],
+                        vec![0; CHUNK_BYTES],
+                        vec![0; CHUNK_BYTES],
+                    ] {
                         if stop.load(Ordering::Acquire) {
                             return Err("mock capture stopped".into());
                         }

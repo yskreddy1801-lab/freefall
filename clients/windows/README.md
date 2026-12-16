@@ -638,3 +638,21 @@ and the real owned Python child. No hardware opened by CI. Local device
 acceptance, GUI Start/Stop, provider credentials/routing, real AI audio,
 AEC and unbounded-duration product sessions are not complete. Driver
 calls may delay shutdown. Ctrl+C exits the console diagnostic.
+
+### Native Live lifecycle window
+
+CI 49761710777 found E0283 in the duplex closure on Windows and Windows-target
+Clippy on Ubuntu; Python Windows/Ubuntu, Linux E2E and audits passed. Explicit
+Result<(), String> annotation fixes the reported inference blocker. Applied
+10 exact rustfmt hunks and added cancellation checks before startup and
+between receive and playback dispatch. New freefall-live-window --fixture
+ABSOLUTE_PYTHON runs only synthetic local media; --local-device ABSOLUTE_PYTHON
+requires separate default-No microphone and speaker approvals. Start and Stop
+are asynchronous. Focus loss, Close, or a 750 ms expired UI lease request
+cancellation; no restart until the previous worker completes. The window
+shows only terminal diagnostic counts, not actual continuous transcripts.
+Mock lifecycle tests check denial, overlap, stop and lease expiry. New CI
+must validate compile and owned duplex regression, then native Live GUI and
+physical audio acceptance. No external provider, real speech model, screen,
+new dependencies or full-duplex acoustic echo cancellation. The five-second
+local device capture limit remains provisional; drivers may delay shutdown.

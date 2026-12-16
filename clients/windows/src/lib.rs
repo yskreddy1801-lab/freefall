@@ -35,12 +35,13 @@ pub mod desktop_session;
 #[cfg(windows)]
 mod desktop_speech;
 pub mod desktop_worker;
+#[cfg(windows)]
+pub mod duplex_live;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
-#[cfg(windows)]
-pub mod duplex_live;
 pub mod live_preview;
+pub mod live_window;
 #[cfg(windows)]
 pub mod owned_brain;
 #[cfg(windows)]
