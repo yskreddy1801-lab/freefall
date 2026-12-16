@@ -97,8 +97,16 @@ fn run_duplex(
     drop(listener);
     let (owner, spec, mut state) = match route {
         #[cfg(test)]
-        Route::Fixture => (OwnedBrain::spawn_live_fixture(python, port)?, SPEC, LivePreview::default()),
-        Route::LocalDevice => (OwnedBrain::spawn_live_device(python, port)?, SPEC, LivePreview::default()),
+        Route::Fixture => (
+            OwnedBrain::spawn_live_fixture(python, port)?,
+            SPEC,
+            LivePreview::default(),
+        ),
+        Route::LocalDevice => (
+            OwnedBrain::spawn_live_device(python, port)?,
+            SPEC,
+            LivePreview::default(),
+        ),
         Route::Realtime(provider, fixture) => {
             provider.live_disclosure()?;
             (
