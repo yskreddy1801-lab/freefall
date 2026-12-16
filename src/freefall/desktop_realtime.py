@@ -170,8 +170,11 @@ class DesktopRealtime(OpenAIRealtimeBackend):
                     if not speaking:
                         active = rid
                         yield LiveEvent("response_started")
-                elif kind in ("response.output_audio.delta", "response.output_audio_transcript.delta",
-                              "response.output_text.delta"):
+                elif kind in (
+                    "response.output_audio.delta",
+                    "response.output_audio_transcript.delta",
+                    "response.output_text.delta",
+                ):
                     rid = ev.get("response_id")
                     if not isinstance(rid, str) or rid not in seen:
                         raise ValueError("unknown response identity")
@@ -201,14 +204,20 @@ class DesktopRealtime(OpenAIRealtimeBackend):
                         yield LiveEvent("turn_complete")
                     else:
                         raise ValueError("desktop Live response failed")
-                elif kind in ("conversation.item.input_audio_transcription.delta",
-                              "conversation.item.input_audio_transcription.completed"):
+                elif kind in (
+                    "conversation.item.input_audio_transcription.delta",
+                    "conversation.item.input_audio_transcription.completed",
+                ):
                     final = kind.endswith(".completed")
                     text = ev.get("transcript" if final else "delta", "")
                     if not isinstance(text, str) or len(text.encode("utf-8")) > 4096:
                         raise ValueError("desktop Live transcript too large")
                     yield LiveEvent("transcript_in", text=text, final=final)
-                elif kind in ("response.function_call_arguments.done", "response.function_call_arguments.delta", "error"):
+                elif kind in (
+                    "response.function_call_arguments.done",
+                    "response.function_call_arguments.delta",
+                    "error",
+                ):
                     raise ValueError("desktop Live unexpected provider event")
         except Exception:
             raise ProviderError("desktop Live provider stream failed") from None
