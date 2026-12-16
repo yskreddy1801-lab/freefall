@@ -144,7 +144,7 @@ class CloudHub(Hub):
         backend = None
         tasks = []
         try:
-            async with asyncio.timeout(35):
+            async with asyncio.timeout(340):
                 session_data(await ws.recv())
                 await emit(ws, "session.created", provider=self.spec)
                 if json.loads(await ws.recv()) != {
