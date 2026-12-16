@@ -75,7 +75,13 @@ impl PreparedProvider {
     #[cfg(all(test, windows))]
     pub(crate) fn test_live_selection() -> Self {
         let spec = "openai-realtime:test-model";
-        Self::new(spec, live_endpoint(spec).unwrap(), "OPENAI_API_KEY".into(), "test-only-key".into()).unwrap()
+        Self::new(
+            spec,
+            live_endpoint(spec).unwrap(),
+            "OPENAI_API_KEY".into(),
+            "test-only-key".into(),
+        )
+        .unwrap()
     }
 
     pub fn live_disclosure(&self) -> Result<String, String> {
@@ -215,12 +221,19 @@ mod tests {
         let disclosure = p.live_disclosure().unwrap();
         assert!(disclosure.contains("Microphone audio"));
         assert!(!disclosure.contains("test-only-key"));
-        assert!(prepared("openai:test-model", "test-only-key").unwrap().live_disclosure().is_err());
+        assert!(
+            prepared("openai:test-model", "test-only-key")
+                .unwrap()
+                .live_disclosure()
+                .is_err()
+        );
         let mut command = Command::new("python");
         p.apply_environment(&mut command);
-        assert!(command.get_envs().all(|(name, _)| {
-            name == "OPENAI_API_KEY" || RUNTIME_ENV.iter().any(|allowed| name == *allowed)
-        }));
+        assert!(
+            command
+                .get_envs()
+                .all(|(name, _)| { name == "OPENAI_API_KEY" || RUNTIME_ENV.iter().any(|allowed| name == *allowed) })
+        );
     }
 
     #[test]
