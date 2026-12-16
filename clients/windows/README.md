@@ -168,3 +168,15 @@ approved, already resolved capture scope and starts only DryRun mode. The
 worker owns the authenticated sidecar, COM apartment, capture and hooks.
 Stopping or faulting closes the connection and reaps the child before the
 worker exits. No provider, screen or microphone is started by a GUI yet.
+
+### UI liveness requirement
+
+The desktop worker checks a five-second monotonic lease before each capture
+and before forwarding requests. The GUI renews it by polling try_update,
+even when there are no pending events. An abandoned, frozen or disconnected
+UI expires the lease and triggers the usual session cleanup; a late poll
+cannot revive it. Restart requires a fresh approved session. The factory and
+native operations remain cooperative: this is not an interrupt of a blocked
+native call, and no hard five-second shutdown bound is claimed. During a
+long startup, the GUI must keep polling; an expired lease prevents the first
+worker tick after startup. No changes to CLI or acting-mode permissions.
