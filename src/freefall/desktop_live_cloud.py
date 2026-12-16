@@ -55,6 +55,7 @@ class FixtureBackend:
     async def send_audio(self, pcm, rate):
         if not self.sent:
             self.sent = True
+            await self.q.put(LiveEvent("response_started"))
             await self.q.put(LiveEvent("transcript_out", text="Mock Realtime relay reply"))
             await self.q.put(LiveEvent("audio_out", audio=bytes(CHUNK_BYTES)))
             await self.q.put(LiveEvent("turn_complete"))
@@ -88,11 +89,12 @@ async def output_pump(ws, backend):
     user = ""
     agent = ""
     speaking = False
-    interrupted = False
+    interrupted = True
     async for ev in backend.events():
         if ev.kind == "activity":
             speaking = ev.active
             if speaking:
+                interrupted = True
                 user = ""
                 agent = ""
             await emit(ws, "live.activity", who="user", active=speaking)
