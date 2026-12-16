@@ -11,7 +11,7 @@ use freefall_client_core::media::{self, MediaKind};
 use freefall_client_core::transport::{Incoming, Transport};
 use serde_json::json;
 
-use crate::audio::AudioConsent;
+use crate::audio::{AudioConsent, MAX_STREAM_CAPTURE, MAX_STREAM_PLAYBACK};
 use crate::audio_stream::{CHUNK_BYTES, PlaybackQueue};
 use crate::live_preview::{LivePhase, LivePreview};
 use crate::owned_brain::OwnedBrain;
@@ -73,8 +73,8 @@ pub fn run_cloud_device(
         Route::Realtime(provider, false),
         cancelled,
         update,
-        |stop, emit| crate::win::audio::stream_capture(microphone, CAPTURE_TIME, || stop.load(Ordering::Acquire), emit),
-        |_, queue| crate::win::audio::stream_playback(speaker, queue, PLAYBACK_TIME, || false),
+        |stop, emit| crate::win::audio::stream_capture(microphone, MAX_STREAM_CAPTURE, || stop.load(Ordering::Acquire), emit),
+        |_, queue| crate::win::audio::stream_playback(speaker, queue, MAX_STREAM_PLAYBACK, || false),
     )
 }
 
@@ -95,6 +95,7 @@ fn run_duplex(
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     drop(listener);
+    let extended = matches!(&route, Route::Realtime(_, false));
     let (owner, spec, mut state) = match route {
         #[cfg(test)]
         Route::Fixture => (
@@ -168,7 +169,7 @@ fn run_duplex(
         let playback_thread = scope.spawn(move || playback(stop_ref, queue_ref));
         let outcome: Result<(), String> = (|| {
             let start = Instant::now();
-            let deadline = start + Duration::from_secs(10);
+            let deadline = start + Duration::from_secs(if extended { 310 } else { 10 });
             let mut seq = 0u32;
             let mut capture_end = None;
             let mut generation = state.voice_generation();
@@ -185,7 +186,7 @@ fn run_duplex(
                             return Err("local Live cancelled".into());
                         }
                         seq += 1;
-                        if seq > 150 {
+                        if seq > if extended { 3000 } else { 150 } {
                             return Err("Live capture limit exceeded".into());
                         }
                         transport.send_binary(media::encode(
@@ -225,7 +226,8 @@ fn run_duplex(
                         queue.push(epoch, part.to_vec())?;
                     }
                 }
-                if capture_end.is_some_and(|end| end.elapsed() >= Duration::from_millis(900)) {
+                let drain = Duration::from_millis(if extended { 5000 } else { 900 });
+                if capture_end.is_some_and(|end| end.elapsed() >= drain) {
                     break;
                 }
             }
