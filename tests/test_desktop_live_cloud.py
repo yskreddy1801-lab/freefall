@@ -41,14 +41,11 @@ def test_relay_interruption_and_fresh_response():
         with pytest.raises(ValueError, match="provider stream ended"):
             await output_pump(ws, Backend())
         audio = [v for v in ws.sent if isinstance(v, bytes)]
-        assert [v[HEADER.size:] for v in audio] == [
-            bytes([1]) * CHUNK_BYTES, bytes([4]) * CHUNK_BYTES
-        ]
+        assert [v[HEADER.size :] for v in audio] == [bytes([1]) * CHUNK_BYTES, bytes([4]) * CHUNK_BYTES]
         assert [HEADER.unpack_from(v)[2] for v in audio] == [1, 2]
         messages = [json.loads(v) for v in ws.sent if isinstance(v, str)]
         assert any(m["data"].get("interrupted") is True for m in messages)
-        finals = [m["data"]["text"] for m in messages
-                  if m["type"] == "live.transcript" and m["data"]["final"]]
+        finals = [m["data"]["text"] for m in messages if m["type"] == "live.transcript" and m["data"]["final"]]
         assert finals == ["new"]
 
     asyncio.run(scenario())
