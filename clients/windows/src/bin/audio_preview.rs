@@ -55,6 +55,7 @@ mod app {
     struct Ui {
         preview: Preview,
         prompting: bool,
+        consent_revoked: bool,
         closing: bool,
         armed: bool,
         held: bool,
@@ -100,6 +101,7 @@ mod app {
     }
 
     fn discard(ui: &mut Ui) {
+        ui.consent_revoked = true;
         ui.armed = false;
         ui.held = false;
         ui.preview.stop();
@@ -126,6 +128,7 @@ mod app {
                 return false;
             }
             ui.prompting = true;
+            ui.consent_revoked = false;
             true
         });
         if !allowed {
@@ -156,7 +159,7 @@ mod app {
         };
         UI.with_borrow_mut(|ui| {
             ui.prompting = false;
-            if approved && !ui.closing {
+            if approved && !ui.closing && !ui.consent_revoked {
                 if id == RECORD {
                     ui.preview.stop();
                     ui.armed = true;

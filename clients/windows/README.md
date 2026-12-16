@@ -584,3 +584,17 @@ scripted interruption on the next utterance, verifies two replies and
 stop acknowledgement. This tests the protocol and buffered audio discard,
 not actual provider barge-in or WASAPI streaming. No new dependencies.
 Physical audio, native Live UI and actual provider transport remain gates.
+
+### Native audio and voice consent smoke gates
+
+CI 49754383322 passed 82 Windows library tests including the actual owned
+speech and two-turn Live fixture, Ubuntu Rust, Python Windows/Ubuntu,
+Linux E2E and security audits. Applied 8 exact Rust formatting hunks.
+The native smoke script now checks voice disclosure and denial in the
+simulated main window, and a separate local audio window verifies initial
+button gating, microphone disclosure, denial, arm-only approval, Stop /
+discard and close. No Space key, actual microphone, playback, transcription,
+or cloud request is triggered by these tests. Foreground loss may cancel
+arming immediately on CI. Stop also revokes an outstanding local audio
+consent dialog decision so late approval cannot restart audio. Actual
+hardware, live provider audio and actual model inference remain untested.

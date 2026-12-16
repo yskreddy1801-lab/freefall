@@ -127,6 +127,13 @@ jobs:
           rustup run "$env:RUST_TOOLCHAIN" cargo build --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-native-preview
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & clients/windows/scripts/test-native-preview.ps1 -Executable clients/target/debug/freefall-native-preview.exe
+      - name: Native local audio consent smoke test (no device access)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          rustup run "$env:RUST_TOOLCHAIN" cargo build --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-audio-preview
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & clients/windows/scripts/test-native-preview.ps1 -Executable clients/target/debug/freefall-audio-preview.exe -Audio
       - name: Native synthetic cloud consent smoke test
         if: runner.os == 'Windows'
         shell: pwsh

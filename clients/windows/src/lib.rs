@@ -27,7 +27,6 @@ pub mod brain_process;
 #[cfg(windows)]
 mod credential_store;
 pub mod desktop_preview;
-pub mod live_preview;
 pub mod desktop_provider;
 #[cfg(windows)]
 pub mod desktop_runtime;
@@ -38,6 +37,7 @@ pub mod desktop_worker;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod live_preview;
 #[cfg(windows)]
 pub mod owned_brain;
 #[cfg(windows)]

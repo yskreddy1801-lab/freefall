@@ -38,14 +38,15 @@ impl LivePreview {
         let d = &event["data"];
         match event["type"].as_str() {
             Some("session.created" | "computer.label.updated") if self.phase == LivePhase::Starting => {}
-            Some("live.state") if d["provider"] == SPEC && d["on"] == true
-                && self.phase == LivePhase::Starting && d["audio_rate"] == 24000 =>
+            Some("live.state")
+                if d["provider"] == SPEC
+                    && d["on"] == true
+                    && self.phase == LivePhase::Starting
+                    && d["audio_rate"] == 24000 =>
             {
                 self.phase = LivePhase::Listening;
             }
-            Some("live.state") if d["provider"] == SPEC && d["on"] == false
-                && self.phase == LivePhase::Stopping =>
-            {
+            Some("live.state") if d["provider"] == SPEC && d["on"] == false && self.phase == LivePhase::Stopping => {
                 self.clear_voice();
                 self.phase = LivePhase::Closed;
             }
@@ -94,7 +95,10 @@ impl LivePreview {
 
     pub fn voice(&mut self, bytes: &[u8]) -> Result<(), String> {
         let (kind, _, seq, pcm) = media::decode(bytes)?;
-        if kind != MediaKind::VoiceOut || pcm.is_empty() || pcm.len() % 2 != 0 || pcm.len() > 48_000
+        if kind != MediaKind::VoiceOut
+            || pcm.is_empty()
+            || pcm.len() % 2 != 0
+            || pcm.len() > 48_000
             || seq <= self.last_seq
         {
             return Err("invalid Live voice frame".into());
@@ -147,10 +151,13 @@ pub fn run_fixture(python: &std::path::Path, cancelled: impl Fn() -> bool) -> Re
     drop(listener);
     let owner = crate::owned_brain::OwnedBrain::spawn_live_fixture(python, port)?;
     let mut t = owner.into_transport(Duration::from_secs(20), &cancelled)?;
-    t.send_text(json!({"type":"session.create","data":{
-        "mode":"dry-run","modes":["dry-run"],"platform":"windows","input_backend":"dry-run",
-        "displays":[{"id":1}]
-    }}).to_string())?;
+    t.send_text(
+        json!({"type":"session.create","data":{
+            "mode":"dry-run","modes":["dry-run"],"platform":"windows","input_backend":"dry-run",
+            "displays":[{"id":1}]
+        }})
+        .to_string(),
+    )?;
     t.send_text(json!({"type":"live.start","data":{"provider":SPEC,"speak":true}}).to_string())?;
     let mut p = LivePreview::default();
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -176,7 +183,9 @@ pub fn run_fixture(python: &std::path::Path, cancelled: impl Fn() -> bool) -> Re
         Ok(())
     }
 
-    until(&mut t, &mut p, deadline, &cancelled, |p| p.phase == LivePhase::Listening)?;
+    until(&mut t, &mut p, deadline, &cancelled, |p| {
+        p.phase == LivePhase::Listening
+    })?;
     let tone = 2000i16.to_le_bytes().repeat(2400);
     let silence = vec![0; 4800];
     let mut seq = 0;
@@ -189,7 +198,9 @@ pub fn run_fixture(python: &std::path::Path, cancelled: impl Fn() -> bool) -> Re
             t.send_binary(media::encode(MediaKind::AudioIn, f64::from(seq) / 10.0, seq, pcm))?;
             std::thread::sleep(Duration::from_millis(100));
         }
-        until(&mut t, &mut p, deadline, &cancelled, |p| p.final_replies == turn && p.voice_frames >= turn)?;
+        until(&mut t, &mut p, deadline, &cancelled, |p| {
+            p.final_replies == turn && p.voice_frames >= turn
+        })?;
     }
     if p.interruptions != 1 || p.pop_voice().as_deref() != Some(tone.as_slice()) || p.pop_voice().is_some() {
         return Err("Live fixture interruption did not clear stale audio".into());
