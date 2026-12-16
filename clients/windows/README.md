@@ -237,3 +237,18 @@ in the Windows CI job, exercises a real authenticated process and synthetic
 frame, sends a task, and checks cooperative shutdown. This is not real capture
 or a production provider configuration. Native capture stability, real
 sharing consent, provider configuration and release remain separate gates.
+
+### Independent Windows validation gates
+
+The native smoke selector now uses the exact application title and treats
+both null and empty optional title filters consistently. PowerShell's
+conversion of null to a string was a plausible cause of the discovery
+timeout, not a confirmed runner diagnosis. Timeout diagnostics enumerate
+only the test process's top-level windows and report both session IDs.
+
+The existing capture, UIA and hook E2E checks execute even if GUI smoke
+fails, provided compilation and the client suite passed. Each E2E still
+runs in its own process; failures are accumulated and fail the job, not
+ignored. FREEFALL_PYTHON is explicitly exported in that step so the real
+Python fixture is not inadvertently skipped by step-local environment
+scope.

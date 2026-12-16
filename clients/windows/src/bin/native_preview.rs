@@ -123,9 +123,13 @@ mod app {
             START => {
                 let python = UI.with_borrow(|ui| ui.offline_python.clone());
                 let disclosure = if python.is_some() {
-                    w!("Launch the trusted Python offline test brain? Only synthetic frames are sent over authenticated local IPC. No real screen, microphone or external model is used.")
+                    w!(
+                        "Launch the trusted Python offline test brain? Only synthetic frames are sent over authenticated local IPC. No real screen, microphone or external model is used."
+                    )
                 } else {
-                    w!("This preview uses simulated data only. No screen, microphone, provider or real input is accessed. Start?")
+                    w!(
+                        "This preview uses simulated data only. No screen, microphone, provider or real input is accessed. Start?"
+                    )
                 };
                 // SAFETY: explicit native dialog owned by the preview.
                 let approved = unsafe {

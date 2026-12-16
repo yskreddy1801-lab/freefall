@@ -172,7 +172,12 @@ impl Preview {
         self.offline = offline;
         self.phase = Phase::Starting;
         self.busy = false;
-        self.status = if offline { "Opening authenticated offline brain." } else { "Opening simulated session." }.into();
+        self.status = if offline {
+            "Opening authenticated offline brain."
+        } else {
+            "Opening simulated session."
+        }
+        .into();
         self.reply.clear();
     }
 
@@ -182,7 +187,12 @@ impl Preview {
         }
         self.worker.as_ref().ok_or("no session")?.submit_text(text)?;
         self.busy = true;
-        self.status = if self.offline { "Waiting for offline brain." } else { "Waiting for simulated response." }.into();
+        self.status = if self.offline {
+            "Waiting for offline brain."
+        } else {
+            "Waiting for simulated response."
+        }
+        .into();
         Ok(())
     }
 
@@ -216,13 +226,23 @@ impl Preview {
             }
             if self.phase == Phase::Starting && update.frame_available {
                 self.phase = Phase::Ready;
-                self.status = if self.offline { "Offline brain ready." } else { "Simulated session ready." }.into();
+                self.status = if self.offline {
+                    "Offline brain ready."
+                } else {
+                    "Simulated session ready."
+                }
+                .into();
             }
             match update.event {
                 Some(BrainEvent::Say(say)) => self.reply = say.text.chars().take(4096).collect(),
                 Some(BrainEvent::TaskUpdated(task)) if task.state == "done" => {
                     self.busy = false;
-                    self.status = if self.offline { "Offline request completed." } else { "Simulated request completed." }.into();
+                    self.status = if self.offline {
+                        "Offline request completed."
+                    } else {
+                        "Simulated request completed."
+                    }
+                    .into();
                 }
                 Some(BrainEvent::Error(_)) if self.offline => {
                     worker.request_stop();

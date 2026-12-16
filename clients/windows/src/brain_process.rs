@@ -67,7 +67,10 @@ impl BrainProcess {
     #[cfg(windows)]
     pub(crate) fn spawn_offline(python: &Path, port: u16, token: &str) -> io::Result<Self> {
         if !python.is_absolute() || !python.is_file() || port == 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "trusted absolute Python and port required"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "trusted absolute Python and port required",
+            ));
         }
         let mut command = Command::new(python);
         command
@@ -81,12 +84,22 @@ impl BrainProcess {
             .stderr(Stdio::null());
         // Required Windows runtime/profile/temp variables only. No provider
         // keys, FREEFALL settings, PATH lookup or scripted fake overrides.
-        for name in ["SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+        for name in [
+            "SystemRoot",
+            "WINDIR",
+            "TEMP",
+            "TMP",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+        ] {
             if let Some(value) = std::env::var_os(name) {
                 command.env(name, value);
             }
         }
-        Ok(Self { child: command.spawn()? })
+        Ok(Self {
+            child: command.spawn()?,
+        })
     }
 
     #[cfg(windows)]

@@ -40,11 +40,27 @@ public static class FreefallPreviewSmoke {
             var text = new StringBuilder(256);
             GetClassName(hwnd, name, name.Capacity);
             GetWindowText(hwnd, text, text.Capacity);
-            if (name.ToString() != cls || (title != null && text.ToString() != title)) return true;
+            if (name.ToString() != cls || (!String.IsNullOrEmpty(title) && text.ToString() != title)) return true;
             found = hwnd;
             return false;
         }, IntPtr.Zero);
         return found;
+    }
+
+    // Diagnostics contain only the launched preview's top-level windows.
+    public static string Describe(uint pid) {
+        var output = new StringBuilder();
+        EnumWindows(delegate(IntPtr hwnd, IntPtr unused) {
+            uint actual;
+            if (GetWindowThreadProcessId(hwnd, out actual) == 0 || actual != pid) return true;
+            var name = new StringBuilder(256);
+            var text = new StringBuilder(256);
+            GetClassName(hwnd, name, name.Capacity);
+            GetWindowText(hwnd, text, text.Capacity);
+            output.AppendLine("class=" + name + " title=" + text + " visible=" + IsWindowVisible(hwnd));
+            return true;
+        }, IntPtr.Zero);
+        return output.Length == 0 ? "(no owned top-level windows on this desktop)" : output.ToString();
     }
 
     public static IntPtr Control(IntPtr parent, uint pid, int id) {
@@ -88,10 +104,13 @@ public static class FreefallPreviewSmoke {
 function Wait-Check([string]$Description, [scriptblock]$Check) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     do {
-        if (& $Check) { return }
+        if (& $Check) { Write-Host "Passed: $Description"; return }
         if ($process.HasExited) { throw "Preview exited while checking: $Description (exit $($process.ExitCode))" }
         Start-Sleep -Milliseconds 100
     } while ($watch.Elapsed.TotalSeconds -lt 12)
+    $process.Refresh()
+    Write-Host "Preview process session: $($process.SessionId); test session: $([Diagnostics.Process]::GetCurrentProcess().SessionId)"
+    Write-Host ([FreefallPreviewSmoke]::Describe($childPid))
     throw "Timed out: $Description"
 }
 
@@ -111,9 +130,9 @@ $process = Start-Process -FilePath (Resolve-Path -LiteralPath $Executable).Path 
 $childPid = [uint32]$process.Id
 try {
     Wait-Check 'native preview window' {
-        [FreefallPreviewSmoke]::Find($childPid, 'FreefallNativePreview', $null) -ne [IntPtr]::Zero
+        [FreefallPreviewSmoke]::Find($childPid, 'FreefallNativePreview', 'Freefall — native simulation') -ne [IntPtr]::Zero
     }
-    $window = [FreefallPreviewSmoke]::Find($childPid, 'FreefallNativePreview', $null)
+    $window = [FreefallPreviewSmoke]::Find($childPid, 'FreefallNativePreview', 'Freefall — native simulation')
     if ([FreefallPreviewSmoke]::IsWindowEnabled([FreefallPreviewSmoke]::Control($window, $childPid, 104))) {
         throw 'Send unexpectedly enabled before approval'
     }
