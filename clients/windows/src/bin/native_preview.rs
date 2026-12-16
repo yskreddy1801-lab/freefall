@@ -9,7 +9,16 @@ fn main() {
 
 #[cfg(windows)]
 fn main() {
-    if let Err(error) = app::run() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let python = match args.as_slice() {
+        [] => None,
+        [flag, path] if flag == "--offline-brain" => Some(std::path::PathBuf::from(path)),
+        _ => {
+            eprintln!("usage: freefall-native-preview [--offline-brain ABSOLUTE_PYTHON]");
+            std::process::exit(2);
+        }
+    };
+    if let Err(error) = app::run(python) {
         eprintln!("native preview: {error}");
         std::process::exit(1);
     }
@@ -18,6 +27,7 @@ fn main() {
 #[cfg(windows)]
 mod app {
     use std::cell::RefCell;
+    use std::path::PathBuf;
 
     use freefall_windows::desktop_preview::{Phase, Preview};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -45,6 +55,7 @@ mod app {
     struct Ui {
         preview: Preview,
         closing: bool,
+        offline_python: Option<PathBuf>,
     }
 
     thread_local! {
@@ -110,13 +121,21 @@ mod app {
     fn command(hwnd: HWND, id: i32) {
         let result = match id {
             START => {
+                let python = UI.with_borrow(|ui| ui.offline_python.clone());
+                let disclosure = if python.is_some() {
+                    w!(
+                        "Launch the trusted Python offline test brain? Only synthetic frames are sent over authenticated local IPC. No real screen, microphone or external model is used."
+                    )
+                } else {
+                    w!(
+                        "This preview uses simulated data only. No screen, microphone, provider or real input is accessed. Start?"
+                    )
+                };
                 // SAFETY: explicit native dialog owned by the preview.
                 let approved = unsafe {
                     MessageBoxW(
                         Some(hwnd),
-                        w!(
-                            "This preview uses simulated data only. No screen, microphone, provider or real input is accessed. Start?"
-                        ),
+                        disclosure,
                         w!("Freefall simulation"),
                         MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
                     ) == IDYES
@@ -124,7 +143,10 @@ mod app {
                 if !approved {
                     return;
                 }
-                UI.with_borrow_mut(|ui| ui.preview.start(true))
+                UI.with_borrow_mut(|ui| match python {
+                    Some(path) => ui.preview.start_offline(path, true),
+                    None => ui.preview.start(true),
+                })
             }
             STOP => {
                 UI.with_borrow_mut(|ui| ui.preview.stop());
@@ -217,7 +239,9 @@ mod app {
         }
     }
 
-    pub fn run() -> windows::core::Result<()> {
+    pub fn run(python: Option<PathBuf>) -> windows::core::Result<()> {
+        let offline = python.is_some();
+        UI.with_borrow_mut(|ui| ui.offline_python = python);
         // SAFETY: plain Win32 controls and message loop on the owning thread.
         unsafe {
             let instance = GetModuleHandleW(None)?;
@@ -248,7 +272,11 @@ mod app {
             child(
                 hwnd,
                 w!("STATIC"),
-                w!("SIMULATED ONLY — no screen, audio or external model"),
+                if offline {
+                    w!("OFFLINE BRAIN — synthetic frames, no real screen or audio")
+                } else {
+                    w!("SIMULATED ONLY — no screen, audio or external model")
+                },
                 0,
                 201,
                 [16, 16, 580, 24],

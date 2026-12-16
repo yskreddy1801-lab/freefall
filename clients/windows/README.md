@@ -218,6 +218,26 @@ release, and frame surface references are dropped before closing the frame.
 The E2E test identifies individual backend teardown stages. This is a
 lifetime-hardening change, not a confirmed diagnosis of the native crash.
 
+### Authenticated offline Python integration (development only)
+
+The native preview optionally launches the actual installed Python brain in
+an isolated test mode: fixed fake provider/decider/STT, temporary storage,
+no normal config, no inherited provider credentials, no MCP control socket,
+and synthetic OS backends. The native dialog asks before launch. The actual
+screen, microphone and input APIs remain unavailable. The default simulated
+preview remains unchanged.
+
+```powershell
+cargo +1.98.1 run --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-native-preview -- --offline-brain C:\\trusted\\Python312\\python.exe
+```
+
+Use a trusted direct Python executable with Freefall installed; no automatic
+interpreter discovery or PATH lookup. The integration test uses FREEFALL_PYTHON
+in the Windows CI job, exercises a real authenticated process and synthetic
+frame, sends a task, and checks cooperative shutdown. This is not real capture
+or a production provider configuration. Native capture stability, real
+sharing consent, provider configuration and release remain separate gates.
+
 ### Independent Windows validation gates
 
 The native smoke selector now uses the exact application title and treats

@@ -62,6 +62,46 @@ impl BrainProcess {
         Ok(Self { child })
     }
 
+    /// Offline integration harness: only the fixed test module, never
+    /// normal user configuration or a provider selected by the environment.
+    #[cfg(windows)]
+    pub(crate) fn spawn_offline(python: &Path, port: u16, token: &str) -> io::Result<Self> {
+        if !python.is_absolute() || !python.is_file() || port == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "trusted absolute Python and port required",
+            ));
+        }
+        let mut command = Command::new(python);
+        command
+            .args(["-I", "-B", "-u", "-m", "freefall.desktop_offline", "--port"])
+            .arg(port.to_string())
+            .env_clear()
+            .env("FREEFALL_DESKTOP_SESSION_TOKEN", token)
+            .current_dir(python.parent().expect("absolute executable has a parent"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // Required Windows runtime/profile/temp variables only. No provider
+        // keys, FREEFALL settings, PATH lookup or scripted fake overrides.
+        for name in [
+            "SystemRoot",
+            "WINDIR",
+            "TEMP",
+            "TMP",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+        ] {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        Ok(Self {
+            child: command.spawn()?,
+        })
+    }
+
     #[cfg(windows)]
     pub(crate) fn id(&self) -> u32 {
         self.child.id()

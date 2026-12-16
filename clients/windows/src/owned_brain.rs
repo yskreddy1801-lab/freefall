@@ -116,6 +116,12 @@ impl OwnedBrain {
         Ok(Self { child, token, port })
     }
 
+    pub(crate) fn spawn_offline(python: &Path, port: u16) -> Result<Self, String> {
+        let token = credential()?;
+        let child = BrainProcess::spawn_offline(python, port, &token).map_err(|e| e.to_string())?;
+        Ok(Self { child, token, port })
+    }
+
     fn ensure_running(&mut self) -> Result<(), String> {
         if self.child.try_wait().map_err(|e| e.to_string())?.is_some() {
             return Err("owned brain exited".into());
