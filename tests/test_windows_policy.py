@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from freefall import platforms
-from freefall.act import keys, windows
+from freefall.act import windows
 from freefall.act.events import HeldState, plan_events
 from freefall.brain import prompt
 from freefall.capture import backends
@@ -19,7 +19,7 @@ from freefall.safety import gate
 def windows_platform(monkeypatch):
     # A brain running on Windows with a client that names no platform: the
     # gate and the prompt fall back to the brain's own OS (platforms.py).
-    for module in (keys, platforms, backends):
+    for module in (platforms, backends):
         monkeypatch.setattr(module, "sys", SimpleNamespace(platform="win32"))
 
 
