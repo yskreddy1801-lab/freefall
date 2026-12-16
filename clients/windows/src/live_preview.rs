@@ -70,7 +70,7 @@ impl LivePreview {
                         self.interrupted = true;
                     }
                     Some("user") if self.provider.is_none() => self.interrupted = false,
-                    Some("user") => {},
+                    Some("user") => {}
                     Some("agent") if d["interrupted"] == true => {
                         self.clear_voice();
                         self.interrupted = true;
@@ -95,7 +95,7 @@ impl LivePreview {
                 let final_text = d["final"].as_bool().ok_or("invalid Live transcript final flag")?;
                 match d["role"].as_str() {
                     Some("user") => self.user_text = text.to_owned(),
-                    Some("agent") if self.provider.is_some() && self.interrupted => {},
+                    Some("agent") if self.provider.is_some() && self.interrupted => {}
                     Some("agent") => {
                         self.agent_text = text.to_owned();
                         if final_text {
@@ -266,7 +266,8 @@ mod tests {
     fn cloud_interruption_reopens_only_for_fresh_response() {
         let spec = "openai-realtime:test-model";
         let mut p = LivePreview::for_provider(spec).unwrap();
-        p.text(&json!({"type":"live.state","data":{"provider":spec,"on":true,"audio_rate":24000}}).to_string()).unwrap();
+        p.text(&json!({"type":"live.state","data":{"provider":spec,"on":true,"audio_rate":24000}}).to_string())
+            .unwrap();
         let old = vec![1; 4800];
         let fresh = vec![4; 4800];
         p.voice(&media::encode(MediaKind::VoiceOut, 0.0, 1, &old)).unwrap();
@@ -275,7 +276,8 @@ mod tests {
         p.voice(&media::encode(MediaKind::VoiceOut, 0.0, 2, &old)).unwrap();
         let generation = p.voice_generation();
         p.text(r#"{"type":"live.activity","data":{"who":"user","active":true}}"#).unwrap();
-        p.text(r#"{"type":"live.activity","data":{"who":"agent","active":false,"interrupted":true}}"#).unwrap();
+        p.text(r#"{"type":"live.activity","data":{"who":"agent","active":false,"interrupted":true}}"#)
+            .unwrap();
         assert!(p.voice_generation() > generation);
         assert!(p.pop_voice().is_none());
         p.voice(&media::encode(MediaKind::VoiceOut, 0.1, 3, &old)).unwrap();
@@ -283,7 +285,8 @@ mod tests {
         p.text(r#"{"type":"live.activity","data":{"who":"user","active":false}}"#).unwrap();
         p.voice(&media::encode(MediaKind::VoiceOut, 0.15, 4, &old)).unwrap();
         assert!(p.pop_voice().is_none());
-        p.text(r#"{"type":"live.transcript","data":{"role":"agent","text":"stale","final":true}}"#).unwrap();
+        p.text(r#"{"type":"live.transcript","data":{"role":"agent","text":"stale","final":true}}"#)
+            .unwrap();
         assert_eq!(p.final_replies, 0);
         p.text(r#"{"type":"live.activity","data":{"who":"agent","active":true}}"#).unwrap();
         p.voice(&media::encode(MediaKind::VoiceOut, 0.2, 5, &fresh)).unwrap();
