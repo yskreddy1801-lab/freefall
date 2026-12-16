@@ -1,5 +1,5 @@
 //! Immutable provider selection and isolated child environment for the
-//! future cloud desktop mode. Not connected to the current capture GUI.
+//! synthetic cloud desktop mode. No actual screen sharing.
 
 use std::ffi::OsString;
 use std::process::Command;
@@ -55,6 +55,16 @@ impl PreparedProvider {
     pub fn from_environment(spec: &str) -> Result<Self, String> {
         let (endpoint, credential_env) = route(spec)?;
         let credential = std::env::var_os(&credential_env).ok_or("selected provider credential is missing")?;
+        Self::new(spec, endpoint, credential_env, credential)
+    }
+
+    /// Read only this vendor's named Windows Generic Credential. No fallback
+    /// to the environment when the stored credential is absent or invalid.
+    #[cfg(windows)]
+    pub fn from_windows_vault(spec: &str) -> Result<Self, String> {
+        let (endpoint, credential_env) = route(spec)?;
+        let vendor = spec.split_once(':').ok_or("use vendor:model")?.0;
+        let credential = crate::credential_store::read(vendor)?;
         Self::new(spec, endpoint, credential_env, credential)
     }
 

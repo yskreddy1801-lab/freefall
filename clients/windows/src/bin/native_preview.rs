@@ -10,20 +10,30 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let (python, capture, cloud) = match args.as_slice() {
-        [] => (None, false, None),
-        [flag, path] if flag == "--offline-brain" => (Some(std::path::PathBuf::from(path)), false, None),
-        [flag, path] if flag == "--offline-capture" => (Some(std::path::PathBuf::from(path)), true, None),
-        [flag, path, spec] if flag == "--cloud-synthetic" && spec.to_str().is_some() => {
-            (Some(std::path::PathBuf::from(path)), false, spec.to_str().map(str::to_owned))
-        }
+    let (python, capture, cloud, vault) = match args.as_slice() {
+        [] => (None, false, None, false),
+        [flag, path] if flag == "--offline-brain" => (Some(std::path::PathBuf::from(path)), false, None, false),
+        [flag, path] if flag == "--offline-capture" => (Some(std::path::PathBuf::from(path)), true, None, false),
+        [flag, path, spec] if flag == "--cloud-synthetic" && spec.to_str().is_some() => (
+            Some(std::path::PathBuf::from(path)),
+            false,
+            spec.to_str().map(str::to_owned),
+            false,
+        ),
+        [flag, path, spec] if flag == "--cloud-vault-synthetic" && spec.to_str().is_some() => (
+            Some(std::path::PathBuf::from(path)),
+            false,
+            spec.to_str().map(str::to_owned),
+            true,
+        ),
         _ => {
             eprintln!("usage: freefall-native-preview [--offline-brain|--offline-capture ABSOLUTE_PYTHON]");
             eprintln!("       freefall-native-preview --cloud-synthetic ABSOLUTE_PYTHON VENDOR:MODEL");
+            eprintln!("       freefall-native-preview --cloud-vault-synthetic ABSOLUTE_PYTHON VENDOR:MODEL");
             std::process::exit(2);
         }
     };
-    if let Err(error) = app::run(python, capture, cloud) {
+    if let Err(error) = app::run(python, capture, cloud, vault) {
         eprintln!("native preview: {error}");
         std::process::exit(1);
     }
@@ -66,6 +76,7 @@ mod app {
         offline_python: Option<PathBuf>,
         capture: bool,
         cloud: Option<String>,
+        vault: bool,
         prompting: bool,
     }
 
@@ -137,12 +148,17 @@ mod app {
                         return None;
                     }
                     ui.prompting = true;
-                    Some((ui.offline_python.clone(), ui.capture, ui.cloud.clone()))
+                    Some((ui.offline_python.clone(), ui.capture, ui.cloud.clone(), ui.vault))
                 });
-                let Some((python, capture, cloud)) = selection else {
+                let Some((python, capture, cloud, vault)) = selection else {
                     return;
                 };
-                let prepared = match cloud.as_deref().map(PreparedProvider::from_environment).transpose() {
+                let prepare = if vault {
+                    PreparedProvider::from_windows_vault
+                } else {
+                    PreparedProvider::from_environment
+                };
+                let prepared = match cloud.as_deref().map(prepare).transpose() {
                     Ok(p) => p,
                     Err(error) => {
                         UI.with_borrow_mut(|ui| {
@@ -195,11 +211,10 @@ mod app {
                 }
                 UI.with_borrow_mut(|ui| match (python, prepared) {
                     (Some(path), Some(provider)) => {
-                        ui.preview.start_cloud_synthetic(path, provider, CaptureDecision::Approved)
+                        ui.preview
+                            .start_cloud_synthetic(path, provider, CaptureDecision::Approved)
                     }
-                    (Some(path), None) if capture => {
-                        ui.preview.start_offline_capture(path, CaptureDecision::Approved)
-                    }
+                    (Some(path), None) if capture => ui.preview.start_offline_capture(path, CaptureDecision::Approved),
                     (Some(path), None) => ui.preview.start_offline(path, true),
                     (None, None) => ui.preview.start(true),
                     (None, Some(_)) => Err("trusted Python executable required".into()),
@@ -296,13 +311,19 @@ mod app {
         }
     }
 
-    pub fn run(python: Option<PathBuf>, capture: bool, cloud: Option<String>) -> windows::core::Result<()> {
+    pub fn run(
+        python: Option<PathBuf>,
+        capture: bool,
+        cloud: Option<String>,
+        vault: bool,
+    ) -> windows::core::Result<()> {
         let offline = python.is_some();
         let cloud_mode = cloud.is_some();
         UI.with_borrow_mut(|ui| {
             ui.offline_python = python;
             ui.capture = capture;
             ui.cloud = cloud;
+            ui.vault = vault;
         });
         if capture {
             // SAFETY: before creating any window, align capture coordinates

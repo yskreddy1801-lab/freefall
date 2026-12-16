@@ -369,3 +369,31 @@ credential, checks first synthetic frame readiness and stops without
 submitting a task. It therefore does not intentionally invoke any vendor.
 Live vendor response validation, real cloud capture and secure credential
 persistence remain gated. The consent dialog and launch test await CI.
+
+### Windows-protected provider credentials (synthetic cloud preview)
+
+CI 49740008370 passed 62 Windows library tests including authenticated
+cloud child launch without vendor requests, native simulated GUI smoke,
+and five actual offline capture sessions. All functional/security jobs
+passed; two rustfmt hunks have been applied.
+
+The new opt-in --cloud-vault-synthetic ABSOLUTE_PYTHON VENDOR:MODEL uses
+Windows Credential Manager instead of environment lookup for the chosen
+provider. Provision or rotate a Generic Credential in Windows Credential
+Manager > Windows Credentials > Add a generic credential. Use exactly
+Freefall/desktop/provider/openai or Freefall/desktop/provider/openrouter
+as the address, a descriptive username (e.g. Freefall), and the API key as
+password. Delete that specific entry to remove it. Never put keys on the
+command line. The existing --cloud-synthetic mode remains a separate
+explicit developer environment-source path. Missing/malformed vault keys
+fail closed; no fallback or enumeration. The native consent binds the
+snapshot to the selected route. Windows Credential Manager protects the
+stored credential for the current user, not against same-user malware or
+administrators. The child still receives the selected key through its
+isolated environment for the session; memory is not guaranteed zeroized.
+The credential blob reader expects ASCII provider keys encoded UTF-16LE
+with an optional trailing NUL and a maximum 2560-byte blob, consistent with
+CREDENTIALW. No new crate versions; enable Credentials on existing pinned
+windows crate. Tests use an isolated session-only dummy entry and delete
+it; live UI-created credential format compatibility and actual vendor
+connectivity remain to be verified. No native capture is enabled for cloud.
