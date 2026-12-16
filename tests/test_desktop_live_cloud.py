@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from freefall.desktop_live_cloud import HEADER, output_pump
-from freefall.desktop_realtime import CHUNK_BYTES
+from freefall.desktop_live_cloud import HEADER, CloudInput, output_pump
+from freefall.desktop_realtime import CHUNK_BYTES, MAX_CHUNKS
 from freefall.live.base import LiveEvent
 
 
@@ -49,3 +49,21 @@ def test_relay_interruption_and_fresh_response():
         assert finals == ["new"]
 
     asyncio.run(scenario())
+
+
+def test_extended_capture_chunk_limit():
+    gate = CloudInput("openai-realtime:test-model")
+    pcm = bytes(CHUNK_BYTES)
+    assert MAX_CHUNKS == 3000
+    for seq in range(1, MAX_CHUNKS + 1):
+        assert gate.audio(HEADER.pack(2, seq / 10, seq) + pcm) == pcm
+    with pytest.raises(ValueError, match="invalid desktop Live input"):
+        gate.audio(HEADER.pack(2, 300.1, MAX_CHUNKS + 1) + pcm)
+
+
+def test_extended_capture_still_rejects_replayed_chunks():
+    gate = CloudInput("openai-realtime:test-model")
+    packet = HEADER.pack(2, 0.1, 1) + bytes(CHUNK_BYTES)
+    gate.audio(packet)
+    with pytest.raises(ValueError, match="invalid desktop Live input"):
+        gate.audio(packet)
