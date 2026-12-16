@@ -37,6 +37,7 @@ pub mod desktop_worker;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod live_audio;
 pub mod live_preview;
 #[cfg(windows)]
 pub mod owned_brain;

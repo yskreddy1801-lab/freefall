@@ -598,3 +598,22 @@ or cloud request is triggered by these tests. Foreground loss may cancel
 arming immediately on CI. Stop also revokes an outstanding local audio
 consent dialog decision so late approval cannot restart audio. Actual
 hardware, live provider audio and actual model inference remain untested.
+
+### Bounded local Live audio streaming primitives
+
+This stacked branch starts at 2b49bb3 and does not cancel the in-progress
+native consent smoke CI 49756070603. It introduces a 100 ms PCM packetizer
+for variable WASAPI capture packets, a 15-second capture limit, and a
+shared generation-tagged playback queue (2 seconds of queued PCM plus at
+most one 100 ms in-flight block). Backpressure fails closed; no blocking
+queue operations. LivePreview's real synthetic protocol path now uses
+this queue. Interruption clears queued audio and advances a generation;
+the persistent local WASAPI renderer checks that generation, drops its
+pending block, stops/resets the device and resumes only new data. Device
+playback has a provisional 60-second limit. Cancellation is cooperative;
+OS/driver buffers may still produce a short residual sound before reset.
+No native Live GUI, cloud provider, actual microphone or speaker is
+activated by the fixture tests. Added packetization, tail, backpressure,
+interruption generation and terminal overflow tests, plus native denial
+checks. Actual hardware and scheduling/echo behavior still unverified.
+No new dependencies or dependency policy changes.

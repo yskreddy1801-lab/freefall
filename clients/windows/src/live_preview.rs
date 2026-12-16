@@ -1,12 +1,11 @@
 //! Bounded receive-side Live state and synthetic owned-child exercise.
 //! No native device or real provider access in this preview.
 
-use std::collections::VecDeque;
-
 use freefall_client_core::media::{self, MediaKind};
 use serde_json::Value;
 
-const MAX_QUEUE_BYTES: usize = 96_000;
+use crate::live_audio::{PlaybackFeed, PlaybackItem};
+
 const SPEC: &str = "fake:windows-live-preview";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,8 +25,7 @@ pub struct LivePreview {
     pub interruptions: usize,
     pub final_replies: usize,
     pub voice_frames: usize,
-    queue: VecDeque<Vec<u8>>,
-    queued_bytes: usize,
+    feed: PlaybackFeed,
     last_seq: u32,
     interrupted: bool,
 }
@@ -110,29 +108,28 @@ impl LivePreview {
         if self.phase != LivePhase::Listening {
             return Err("voice outside active Live session".into());
         }
-        if self.queued_bytes + pcm.len() > MAX_QUEUE_BYTES {
-            self.clear_voice();
-            return Err("Live playback queue overflow".into());
-        }
+        self.feed.enqueue(pcm)?;
         self.voice_frames += 1;
-        self.queued_bytes += pcm.len();
-        self.queue.push_back(pcm.to_vec());
         Ok(())
     }
 
     fn clear_voice(&mut self) {
-        self.queue.clear();
-        self.queued_bytes = 0;
+        let _ = self.feed.interrupt();
+    }
+
+    pub fn playback_feed(&self) -> PlaybackFeed {
+        self.feed.clone()
     }
 
     pub fn pop_voice(&mut self) -> Option<Vec<u8>> {
-        let pcm = self.queue.pop_front()?;
-        self.queued_bytes -= pcm.len();
-        Some(pcm)
+        match self.feed.next().ok()? {
+            PlaybackItem::Chunk(_, pcm) => Some(pcm),
+            _ => None,
+        }
     }
 
     pub fn stop(&mut self) {
-        self.clear_voice();
+        let _ = self.feed.close();
         self.phase = LivePhase::Stopping;
     }
 }
@@ -226,11 +223,18 @@ mod tests {
         p.voice(&media::encode(MediaKind::VoiceOut, 0.0, 2, &bytes)).unwrap();
         assert!(p.voice(&media::encode(MediaKind::VoiceOut, 0.0, 3, &bytes)).is_err());
         assert!(p.pop_voice().is_none());
-        p.voice(&media::encode(MediaKind::VoiceOut, 0.0, 4, &bytes)).unwrap();
+        // Overflow is terminal, so use a fresh session to test interruption.
+        let mut p = LivePreview::default();
+        p.text(&json!({"type":"live.state","data":{"provider":SPEC,"on":true,"audio_rate":24000}}).to_string())
+            .unwrap();
+        p.voice(&media::encode(MediaKind::VoiceOut, 0.0, 1, &bytes)).unwrap();
+        let feed = p.playback_feed();
+        let generation = feed.epoch().unwrap();
         p.text(r#"{"type":"live.activity","data":{"who":"agent","active":false,"interrupted":true}}"#)
             .unwrap();
+        assert_ne!(generation, feed.epoch().unwrap());
         assert!(p.pop_voice().is_none());
-        p.voice(&media::encode(MediaKind::VoiceOut, 0.0, 5, &bytes)).unwrap();
+        p.voice(&media::encode(MediaKind::VoiceOut, 0.0, 2, &bytes)).unwrap();
         assert!(p.pop_voice().is_none());
         p.stop();
         assert!(p.pop_voice().is_none());
