@@ -12,7 +12,7 @@ use windows::Win32::Media::Audio::{
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 
-use crate::audio::{AudioConsent, LocalPcm, SAMPLE_RATE, recording_bytes};
+use crate::audio::{AudioConsent, LocalPcm, SAMPLE_RATE, recording_bytes, streaming_bytes};
 use crate::audio_stream::{CHUNK_BYTES, Chunker, PlaybackQueue};
 
 const POLL: Duration = Duration::from_millis(10);
@@ -120,14 +120,14 @@ pub fn record_until_release(
 
 /// Deliver 100 ms chunks as they arrive, not after accumulating the
 /// recording. The callback must be nonblocking; backpressure is terminal.
-/// The first hardware preview is intentionally limited to 15 seconds.
+/// Streaming uses a separate bounded duration policy.
 pub fn stream_capture(
     consent: AudioConsent,
     duration: Duration,
     stop: impl Fn() -> bool,
     emit: impl FnMut(Vec<u8>) -> Result<(), String>,
 ) -> Result<(), String> {
-    let wanted = recording_bytes(consent, duration)?;
+    let wanted = streaming_bytes(consent, duration)?;
     if wanted % CHUNK_BYTES != 0 {
         return Err("stream duration must align to 100 ms audio chunks".into());
     }
@@ -294,7 +294,7 @@ pub fn stream_playback(
     duration: Duration,
     stop: impl Fn() -> bool,
 ) -> Result<(), String> {
-    if consent != AudioConsent::Approved || duration.is_zero() || duration > crate::audio::MAX_RECORDING {
+    if consent != AudioConsent::Approved || duration.is_zero() || duration > crate::audio::MAX_STREAM_PLAYBACK {
         return Err("stream playback requires approval and a bounded duration".into());
     }
     cancelled(&stop)?;
