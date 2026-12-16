@@ -257,6 +257,29 @@ mod tests {
         assert!(p.pop_voice().is_none());
     }
 
+    #[test]
+    fn cloud_interruption_reopens_only_for_fresh_response() {
+        let spec = "openai-realtime:test-model";
+        let mut p = LivePreview::for_provider(spec).unwrap();
+        p.text(&json!({"type":"live.state","data":{"provider":spec,"on":true,"audio_rate":24000}}).to_string()).unwrap();
+        let old = vec![1; 4800];
+        let fresh = vec![4; 4800];
+        p.voice(&media::encode(MediaKind::VoiceOut, 0.0, 1, &old)).unwrap();
+        let generation = p.voice_generation();
+        p.text(r#"{"type":"live.activity","data":{"who":"user","active":true}}"#).unwrap();
+        p.text(r#"{"type":"live.activity","data":{"who":"agent","active":false,"interrupted":true}}"#).unwrap();
+        assert!(p.voice_generation() > generation);
+        assert!(p.pop_voice().is_none());
+        p.voice(&media::encode(MediaKind::VoiceOut, 0.1, 2, &old)).unwrap();
+        assert!(p.pop_voice().is_none());
+        p.text(r#"{"type":"live.activity","data":{"who":"user","active":false}}"#).unwrap();
+        p.text(r#"{"type":"live.activity","data":{"who":"agent","active":true}}"#).unwrap();
+        p.voice(&media::encode(MediaKind::VoiceOut, 0.2, 3, &fresh)).unwrap();
+        assert_eq!(p.pop_voice(), Some(fresh));
+        assert_eq!(p.interruptions, 1);
+        assert_eq!(p.phase, LivePhase::Listening);
+    }
+
     #[cfg(windows)]
     #[test]
     fn owned_live_fixture_two_turns_and_stop() {
