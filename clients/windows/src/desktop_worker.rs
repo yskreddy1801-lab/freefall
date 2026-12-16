@@ -97,7 +97,10 @@ impl DesktopWorker {
                         return Ok(());
                     }
                     worker_lease.check(false)?;
-                    let (mut session, guard) = factory(&stop_flag)?;
+                    let (session, guard) = factory(&stop_flag)?;
+                    // Declared after the guard so unwinding also releases
+                    // the session's thread-affine resources before COM.
+                    let mut session = session;
                     let outcome = run(&mut session, &input, &output, &stop_flag, &ready_flag, &worker_lease);
                     ready_flag.store(false, Ordering::Release);
                     let cleanup = session.stop();

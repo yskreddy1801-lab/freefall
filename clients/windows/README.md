@@ -252,3 +252,64 @@ runs in its own process; failures are accumulated and fail the job, not
 ignored. FREEFALL_PYTHON is explicitly exported in that step so the real
 Python fixture is not inadvertently skipped by step-local environment
 scope.
+
+### Explicit offline real-capture test (not production)
+
+```powershell
+cargo +1.98.1 run --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-native-preview -- --offline-capture C:\\trusted\\Python312\\python.exe
+```
+
+This opt-in development mode asks for actual primary-display sharing consent
+on each start. The trusted local Python child uses the fixed offline model,
+temporary storage, no external provider keys, no user config and no MCP
+endpoint. Only the capture backend is native; input and accessibility
+backends are fake. No microphone. Frames are not saved by this harness.
+The GUI names the scope and receiver before capture, and displays the mode.
+Stop/Close, Esc twice (subject to the elevated-window limitation) and the
+existing UI heartbeat trigger cooperative cleanup. No real capture occurs
+in the default or synthetic offline mode. The test uses a dedicated runner
+desktop and does not export screenshots. It checks deny, first frame,
+request completion and repeated capture shutdown on separate worker threads.
+This is not full provider configuration, private-app picker, production
+consent or acting-mode approval; real external providers remain disabled.
+
+### Repeated capture lifetime investigation
+
+Run 49731361386 passed the existing four interactive tests but the new
+combined worker test exited with STATUS_ACCESS_VIOLATION. The exact crashing
+native call was not identified. The hook monitor previously detached its
+thread and permitted a new session to replace the global sink before the
+old thread exited. The monitor now retains a singleton reservation through
+unhooking, joins on worker teardown, and reports unexpected thread exit as
+loss of the emergency stop. Desktop workers initialize and balance WinRT
+explicitly on their own thread; the existing CLI initialization is unchanged.
+Stage markers in the opt-in E2E identify startup, first frame, task, and
+teardown without printing images, request contents or credentials. These
+are candidate fixes, not proof that the native crash is resolved.
+
+### Process-wide MTA lifetime
+
+Run 49733428047 completed the first real-capture session, including its
+request and shutdown, then crashed during initialization of capture on the
+second worker. This matches the documented stale WinRT class-factory failure
+pattern when the last MTA thread uninitializes COM (Microsoft: [cached
+factories](https://devblogs.microsoft.com/oldnewthing/20211105-00/?p=105878),
+[CoIncrementMTAUsage](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coincrementmtausage)).
+It is a strong hypothesis, not a crash-dump-confirmed diagnosis.
+
+The desktop runtime now retains exactly one process-lifetime MTA usage
+reference via OnceLock and CoIncrementMTAUsage, before invoking any WGC
+factory. Each session still balances RoInitialize/RoUninitialize on its
+worker, closes the capture sessions and pools, and drops all D3D, WIC,
+frame buffers, hooks, transport and child process. No capture resources
+are held by the MTA reference and no screen sharing is kept active between
+sessions. The single usage reference is intentionally retained until
+process termination because static projection caches can outlive sessions.
+This executable lifetime choice is not suitable for a dynamically unloaded
+library without additional lifetime management. No new dependencies.
+
+The opt-in Windows integration test now requires five complete independent
+sessions. Stage-only WGC support, monitor, D3D, WinRT and WIC initialization
+logs will pinpoint any remaining native failure. No screenshot or secret
+is logged. Existing standalone capture, UIA, hooks and simulated GUI tests
+remain mandatory. External provider and acting-mode integration stay gated.

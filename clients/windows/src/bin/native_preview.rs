@@ -1,4 +1,4 @@
-//! Native Win32 simulated preview. No actual capture or external process.
+//! Native Win32 preview. Real primary-display capture is an explicit local-only test mode.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(not(windows))]
@@ -10,15 +10,16 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let python = match args.as_slice() {
-        [] => None,
-        [flag, path] if flag == "--offline-brain" => Some(std::path::PathBuf::from(path)),
+    let (python, capture) = match args.as_slice() {
+        [] => (None, false),
+        [flag, path] if flag == "--offline-brain" => (Some(std::path::PathBuf::from(path)), false),
+        [flag, path] if flag == "--offline-capture" => (Some(std::path::PathBuf::from(path)), true),
         _ => {
-            eprintln!("usage: freefall-native-preview [--offline-brain ABSOLUTE_PYTHON]");
+            eprintln!("usage: freefall-native-preview [--offline-brain|--offline-capture ABSOLUTE_PYTHON]");
             std::process::exit(2);
         }
     };
-    if let Err(error) = app::run(python) {
+    if let Err(error) = app::run(python, capture) {
         eprintln!("native preview: {error}");
         std::process::exit(1);
     }
@@ -30,9 +31,11 @@ mod app {
     use std::path::PathBuf;
 
     use freefall_windows::desktop_preview::{Phase, Preview};
+    use freefall_windows::desktop_session::CaptureDecision;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
     use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
         BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL,
@@ -56,6 +59,7 @@ mod app {
         preview: Preview,
         closing: bool,
         offline_python: Option<PathBuf>,
+        capture: bool,
     }
 
     thread_local! {
@@ -121,8 +125,12 @@ mod app {
     fn command(hwnd: HWND, id: i32) {
         let result = match id {
             START => {
-                let python = UI.with_borrow(|ui| ui.offline_python.clone());
-                let disclosure = if python.is_some() {
+                let (python, capture) = UI.with_borrow(|ui| (ui.offline_python.clone(), ui.capture));
+                let disclosure = if capture {
+                    w!(
+                        "Share the entire primary display (including visible private information) with the local offline test brain until Stop or Close? Frames go to the trusted local Python process only, with no external model, audio, or real input. Windows shows a capture border. Press Esc twice to stop; elevated windows may block that shortcut, so use Stop or Close. Start sharing?"
+                    )
+                } else if python.is_some() {
                     w!(
                         "Launch the trusted Python offline test brain? Only synthetic frames are sent over authenticated local IPC. No real screen, microphone or external model is used."
                     )
@@ -144,6 +152,7 @@ mod app {
                     return;
                 }
                 UI.with_borrow_mut(|ui| match python {
+                    Some(path) if capture => ui.preview.start_offline_capture(path, CaptureDecision::Approved),
                     Some(path) => ui.preview.start_offline(path, true),
                     None => ui.preview.start(true),
                 })
@@ -239,9 +248,19 @@ mod app {
         }
     }
 
-    pub fn run(python: Option<PathBuf>) -> windows::core::Result<()> {
+    pub fn run(python: Option<PathBuf>, capture: bool) -> windows::core::Result<()> {
         let offline = python.is_some();
-        UI.with_borrow_mut(|ui| ui.offline_python = python);
+        UI.with_borrow_mut(|ui| {
+            ui.offline_python = python;
+            ui.capture = capture;
+        });
+        if capture {
+            // SAFETY: before creating any window, align capture coordinates
+            // with the real display. The worker initializes its own COM apartment.
+            unsafe {
+                let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            }
+        }
         // SAFETY: plain Win32 controls and message loop on the owning thread.
         unsafe {
             let instance = GetModuleHandleW(None)?;
@@ -272,7 +291,9 @@ mod app {
             child(
                 hwnd,
                 w!("STATIC"),
-                if offline {
+                if capture {
+                    w!("REAL PRIMARY DISPLAY — local offline brain only; Stop to end sharing")
+                } else if offline {
                     w!("OFFLINE BRAIN — synthetic frames, no real screen or audio")
                 } else {
                     w!("SIMULATED ONLY — no screen, audio or external model")

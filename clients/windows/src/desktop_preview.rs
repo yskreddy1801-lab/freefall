@@ -1,6 +1,6 @@
 //! OS-independent simulation for the native desktop preview.
-//! Never instantiate real OS backends or a remote provider here.
-//! The optional Windows offline mode uses the actual owned Python child.
+//! Default uses synthetic backends. An explicitly approved Windows offline
+//! capture test replaces only the capture backend, with no remote provider.
 
 use std::time::Duration;
 
@@ -167,6 +167,21 @@ impl Preview {
         Ok(())
     }
 
+    /// Explicit primary-display consent; never inferred from simulation consent.
+    #[cfg(windows)]
+    pub fn start_offline_capture(
+        &mut self,
+        python: std::path::PathBuf,
+        decision: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_offline_capture(python, decision)?;
+        self.install(worker, true);
+        Ok(())
+    }
+
     fn install(&mut self, worker: DesktopWorker, offline: bool) {
         self.worker = Some(worker);
         self.offline = offline;
@@ -201,7 +216,12 @@ impl Preview {
             worker.request_stop();
             self.phase = Phase::Stopping;
             self.busy = false;
-            self.status = "Closing simulated session.".into();
+            self.status = if self.offline {
+                "Closing offline session."
+            } else {
+                "Closing simulated session."
+            }
+            .into();
         }
     }
 

@@ -4,12 +4,15 @@
 //! provider, and collect user approval before calling this function.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use freefall_client_core::fakes;
 use freefall_client_core::privacy::CaptureScope;
 use freefall_client_core::protocol::Mode;
-use windows::Win32::System::Com::CoUninitialize;
+use windows::Win32::System::Com::CoIncrementMTAUsage;
+use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 
 use crate::desktop_session::{CaptureDecision, DesktopSession};
 use crate::desktop_worker::DesktopWorker;
@@ -28,12 +31,37 @@ pub struct DesktopLaunch {
     pub scope: CaptureScope,
 }
 
+// Windows Runtime projections cache class factories across sessions. The
+// last MTA thread leaving COM can unload the DLL behind a cached factory.
+// Keep one MTA usage reference for this executable's process lifetime, not
+// one per session. The OS reclaims it at process exit. Do not decrement it
+// between sessions, while static factory caches can still be used.
+// https://devblogs.microsoft.com/oldnewthing/20211105-00/?p=105878
+static PROCESS_MTA: OnceLock<Result<(), String>> = OnceLock::new();
+
+fn retain_process_mta() -> Result<(), String> {
+    PROCESS_MTA
+        .get_or_init(|| {
+            // SAFETY: called after successful RoInitialize, outside DLL
+            // initialization or process shutdown. Only one increment.
+            unsafe { CoIncrementMTAUsage() }
+                .map(|_process_lifetime_cookie| ())
+                .map_err(|e| format!("process MTA: {e}"))
+        })
+        .clone()
+}
+
 struct Apartment;
 
 impl Apartment {
     fn enter() -> Result<Self, String> {
-        win::init()?;
-        Ok(Self)
+        // SAFETY: initialize the Windows Runtime (and COM) on the worker,
+        // before constructing any WGC, D3D or WIC object. Balanced in Drop.
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| format!("WinRT: {e}"))?;
+        let apartment = Self;
+        // Keep the RAII guard live on the error path as well.
+        retain_process_mta()?;
+        Ok(apartment)
     }
 }
 
@@ -41,7 +69,7 @@ impl Drop for Apartment {
     fn drop(&mut self) {
         // SAFETY: this guard is created and destroyed on the same thread,
         // after the session and all its COM-affine backends are destroyed.
-        unsafe { CoUninitialize() };
+        unsafe { RoUninitialize() };
     }
 }
 
@@ -80,6 +108,61 @@ pub fn start(launch: DesktopLaunch, decision: CaptureDecision) -> Result<Desktop
     })
 }
 
+/// Actual primary-display capture for the local, fixed offline test brain.
+/// Real input, accessibility actions and external model access are excluded
+/// by construction: only the capture backend is replaced.
+pub(crate) fn start_offline_capture(python: PathBuf, decision: CaptureDecision) -> Result<DesktopWorker, String> {
+    if decision != CaptureDecision::Approved {
+        return Err("screen sharing was not approved".into());
+    }
+    if !python.is_absolute() || !python.is_file() {
+        return Err("select a trusted absolute Python executable".into());
+    }
+    DesktopWorker::spawn_scoped(move |stop| {
+        let cancelled = || stop.load(Ordering::Acquire);
+        if cancelled() {
+            return Err("desktop startup cancelled".into());
+        }
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        drop(listener);
+        trace_capture("launching owned brain");
+        let owner = OwnedBrain::spawn_offline(&python, port)?;
+        let transport = owner.into_transport(STARTUP_BUDGET, cancelled)?;
+        trace_capture("authenticated brain connected");
+        if cancelled() {
+            return Err("desktop startup cancelled".into());
+        }
+        trace_capture("initializing WinRT");
+        let apartment = Apartment::enter()?;
+        trace_capture("process MTA retained; initializing capture");
+        let (mut backends, _) = fakes::backends(None);
+        backends.capture = Box::new(win::capture::WinCapture::new(None)?);
+        trace_capture("installing stop hooks");
+        let monitor = win::monitor::Monitor::start()?;
+        trace_capture("opening desktop session");
+        if cancelled() {
+            return Err("desktop startup cancelled".into());
+        }
+        let session = DesktopSession::start(
+            transport,
+            backends,
+            Mode::DryRun,
+            CaptureScope::FullScreen { display: 1 },
+            decision,
+            Box::new(move || monitor.drain()),
+        )?;
+        trace_capture("session opened");
+        Ok((session, apartment))
+    })
+}
+
+fn trace_capture(stage: &str) {
+    if std::env::var("FREEFALL_WINDOWS_E2E").as_deref() == Ok("1") {
+        eprintln!("offline capture: {stage}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +178,10 @@ mod tests {
 
     #[test]
     fn rejected_scope_never_starts_a_worker_or_child() {
+        assert!(matches!(
+            start_offline_capture(PathBuf::from("not-a-real-python.exe"), CaptureDecision::Denied),
+            Err(e) if e == "screen sharing was not approved"
+        ));
         assert!(matches!(
             start(launch(1), CaptureDecision::Denied),
             Err(e) if e == "screen sharing was not approved"

@@ -431,3 +431,58 @@ fn drive_holds_are_tracked_released_and_kept_on_the_target() {
     );
     assert!(b.input.held().is_empty(), "nothing went down");
 }
+
+#[test]
+fn owned_offline_capture_starts_and_stops_on_worker_thread() {
+    if !enabled() {
+        return;
+    }
+    use freefall_windows::desktop_preview::{Phase, Preview};
+    use freefall_windows::desktop_session::CaptureDecision;
+
+    let python = PathBuf::from(std::env::var("FREEFALL_PYTHON").expect("CI must configure Python"));
+    let mut preview = Preview::default();
+    assert!(
+        preview
+            .start_offline_capture(python.clone(), CaptureDecision::Denied)
+            .is_err()
+    );
+    assert!(!preview.is_open());
+    // Repeated worker-thread COM and capture teardown, with a real owned
+    // authenticated brain. Fake input/AX and offline model only.
+    for round in 1..=5 {
+        eprintln!("offline capture e2e: starting session {round}");
+        preview
+            .start_offline_capture(python.clone(), CaptureDecision::Approved)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(35);
+        while preview.phase == Phase::Starting {
+            preview.poll();
+            assert!(Instant::now() < deadline, "capture startup: {}", preview.status);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(preview.phase, Phase::Ready, "{}", preview.status);
+        eprintln!("offline capture e2e: first frame ready");
+        while preview.submit("zoom in".into()).is_err() {
+            preview.poll();
+            assert!(Instant::now() < deadline, "submit: {}", preview.status);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        while preview.busy {
+            preview.poll();
+            assert!(Instant::now() < deadline, "request: {}", preview.status);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(preview.status, "Offline request completed.");
+        eprintln!("offline capture e2e: request complete; stopping");
+        preview.stop();
+        while preview.is_open() {
+            preview.poll();
+            assert!(Instant::now() < deadline, "capture teardown: {}", preview.status);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(preview.phase, Phase::Idle, "{}", preview.status);
+        eprintln!("offline capture e2e: session {round} closed");
+    }
+    eprintln!("owned offline capture: five sessions completed and stopped");
+}
