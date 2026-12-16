@@ -1,5 +1,6 @@
 //! OS-independent simulation for the native desktop preview.
-//! Never instantiate real OS backends or an external brain here.
+//! Never instantiate real OS backends or a remote provider here.
+//! The optional Windows offline mode uses the actual owned Python child.
 
 use std::time::Duration;
 
@@ -22,6 +23,7 @@ pub enum Phase {
 
 pub struct Preview {
     worker: Option<DesktopWorker>,
+    offline: bool,
     pub phase: Phase,
     pub busy: bool,
     pub status: String,
@@ -32,6 +34,7 @@ impl Default for Preview {
     fn default() -> Self {
         Self {
             worker: None,
+            offline: false,
             phase: Phase::Idle,
             busy: false,
             status: "Start a simulated session.".into(),
@@ -125,12 +128,52 @@ impl Preview {
                 Box::new(Vec::new),
             )
         })?;
+        self.install(worker, false);
+        Ok(())
+    }
+
+    /// A real authenticated Python brain, using only fixed fake model and
+    /// synthetic OS backends. This is not permission to capture the screen.
+    #[cfg(windows)]
+    pub fn start_offline(&mut self, python: std::path::PathBuf, acknowledged: bool) -> Result<(), String> {
+        if !acknowledged || self.worker.is_some() {
+            return Err("acknowledge the offline test and close any existing session".into());
+        }
+        if !python.is_absolute() || !python.is_file() {
+            return Err("select a trusted absolute Python executable".into());
+        }
+        let worker = DesktopWorker::spawn_scoped(move |stop| {
+            // A port collision is safe: peer ownership is verified before
+            // sending the credential, and failure never falls back.
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+            let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+            drop(listener);
+            let owner = crate::owned_brain::OwnedBrain::spawn_offline(&python, port)?;
+            let transport = owner.into_transport(Duration::from_secs(20), || {
+                stop.load(std::sync::atomic::Ordering::Acquire)
+            })?;
+            let (backends, _) = fakes::backends(None);
+            let session = DesktopSession::start(
+                transport,
+                backends,
+                Mode::DryRun,
+                CaptureScope::FullScreen { display: 1 },
+                CaptureDecision::Approved,
+                Box::new(Vec::new),
+            )?;
+            Ok((session, ()))
+        })?;
+        self.install(worker, true);
+        Ok(())
+    }
+
+    fn install(&mut self, worker: DesktopWorker, offline: bool) {
         self.worker = Some(worker);
+        self.offline = offline;
         self.phase = Phase::Starting;
         self.busy = false;
-        self.status = "Opening simulated session.".into();
+        self.status = if offline { "Opening authenticated offline brain." } else { "Opening simulated session." }.into();
         self.reply.clear();
-        Ok(())
     }
 
     pub fn submit(&mut self, text: String) -> Result<(), String> {
@@ -139,7 +182,7 @@ impl Preview {
         }
         self.worker.as_ref().ok_or("no session")?.submit_text(text)?;
         self.busy = true;
-        self.status = "Waiting for simulated response.".into();
+        self.status = if self.offline { "Waiting for offline brain." } else { "Waiting for simulated response." }.into();
         Ok(())
     }
 
@@ -173,13 +216,19 @@ impl Preview {
             }
             if self.phase == Phase::Starting && update.frame_available {
                 self.phase = Phase::Ready;
-                self.status = "Simulated session ready.".into();
+                self.status = if self.offline { "Offline brain ready." } else { "Simulated session ready." }.into();
             }
             match update.event {
                 Some(BrainEvent::Say(say)) => self.reply = say.text.chars().take(4096).collect(),
                 Some(BrainEvent::TaskUpdated(task)) if task.state == "done" => {
                     self.busy = false;
-                    self.status = "Simulated request completed.".into();
+                    self.status = if self.offline { "Offline request completed." } else { "Simulated request completed." }.into();
+                }
+                Some(BrainEvent::Error(_)) if self.offline => {
+                    worker.request_stop();
+                    self.phase = Phase::Stopping;
+                    self.busy = false;
+                    self.status = "Offline brain reported an error; closing.".into();
                 }
                 _ => {}
             }
@@ -239,6 +288,39 @@ mod tests {
             until(&mut p, |p| !p.is_open());
             assert_eq!(p.phase, Phase::Idle);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn actual_owned_python_with_synthetic_frames() {
+        let Ok(python) = std::env::var("FREEFALL_PYTHON") else {
+            eprintln!("skipped: FREEFALL_PYTHON not configured");
+            return;
+        };
+        let mut p = Preview::default();
+        assert!(p.start_offline(python.clone().into(), false).is_err());
+        p.start_offline(python.into(), true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(35);
+        while p.phase == Phase::Starting {
+            p.poll();
+            assert!(Instant::now() < deadline, "offline startup: {}", p.status);
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(p.phase, Phase::Ready, "{}", p.status);
+        while p.submit("zoom in".into()).is_err() {
+            p.poll();
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(20));
+        }
+        while p.busy {
+            p.poll();
+            assert!(Instant::now() < deadline, "offline request: {}", p.status);
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(p.status, "Offline request completed.");
+        p.stop();
+        until(&mut p, |p| !p.is_open());
+        assert_eq!(p.phase, Phase::Idle);
     }
 
     #[test]
