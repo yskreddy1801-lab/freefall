@@ -3,7 +3,7 @@
   Build the Freefall MSI for Windows x64: the client and the bundled brain.
 
 .DESCRIPTION
-  1. cargo build --locked --release of freefall-windows.
+  1. cargo build --locked --release of the Windows client and preview applications.
   2. A standalone CPython (python-build-standalone "install_only" archive for
      x86_64-pc-windows-msvc), checked against the SHA-256 you pass.
   3. The brain installed into it from this checkout with its exactly pinned
@@ -39,10 +39,14 @@ Write-Host "1/4 client (release)"
 # and the cargo registry (which holds the user name); map both to neutral names.
 $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
 $env:RUSTFLAGS = "--remap-path-prefix=$Root=freefall --remap-path-prefix=$CargoHome=cargo"
-cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bin freefall-windows
+cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bins
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 Remove-Item Env:RUSTFLAGS
-Copy-Item (Join-Path $Root "clients\target\release\freefall-windows.exe") (Join-Path $Stage "bin")
+$TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root "clients\target" }
+foreach ($Binary in @("freefall-windows", "freefall-native-preview", "freefall-audio-preview", "freefall-live-preview", "freefall-live-window")) {
+  Copy-Item (Join-Path $TargetDir "release\$Binary.exe") (Join-Path $Stage "bin")
+}
+Copy-Item (Join-Path $Here "Freefall-preview.cmd") $Stage
 
 Write-Host "2/4 standalone Python, checked"
 $Archive = Join-Path $Out "python.tar.gz"
