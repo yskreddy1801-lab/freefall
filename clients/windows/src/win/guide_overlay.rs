@@ -224,3 +224,33 @@ impl Drop for GuideOverlay {
         self.clear();
     }
 }
+
+
+/// Multiple independent shapes, each owned by the UI thread. A failure
+/// removes all marks rather than leaving a stale partial drawing on screen.
+#[derive(Default)]
+pub struct GuideScene {
+    layers: Vec<(Mark, GuideOverlay)>,
+}
+
+impl GuideScene {
+    pub fn update(&mut self, marks: &[Mark]) -> Result<(), String> {
+        if marks.len() > 8 {
+            self.layers.clear();
+            return Err("too many Guide marks".into());
+        }
+        self.layers.retain(|(mark, _)| marks.contains(mark));
+        for mark in marks {
+            if self.layers.iter().any(|(old, _)| old == mark) {
+                continue;
+            }
+            let mut layer = GuideOverlay::default();
+            if let Err(error) = layer.update(Some(*mark)) {
+                self.layers.clear();
+                return Err(error);
+            }
+            self.layers.push((*mark, layer));
+        }
+        Ok(())
+    }
+}

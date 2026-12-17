@@ -22,7 +22,7 @@ recordings in the test report.
 | Live audio | Deny mic/speaker; then approved test with headphones | No media on denial; voice/transcripts; Stop closes media |
 | Live screen | Deny screen separately; approve on non-sensitive desktop | No screen on denial; bounded JPEGs and separate approval |
 | Realtime barge-in | Interrupt a spoken reply | Old queued audio discarded; new reply can continue |
-| Guide | Ask where a known fixture button is; Clear; Stop | Read-only mapped highlight, bounded lifetime; no input |
+| Guide | Ask where a known fixture button is; Clear; Stop | Read-only mapped highlights (up to eight), bounded lifetime; no input |
 | Companion | Toggle status HUD during session and close | No focus takeover; capture exclusion; cleanup |
 | Background | Approve private fixture only; request supported UIA action | Target-only action, no raw input, no confirmation bypass |
 | Private Drive | Switch focus away, request action, try password field | No foreign input; deny unknown or sensitive keyboard focus |

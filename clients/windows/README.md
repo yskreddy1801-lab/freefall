@@ -1,3 +1,7 @@
+# SaiVa AI for Windows
+
+The Windows distribution is now branded **SaiVa AI**. See [BRANDING.md](BRANDING.md) for installer names, compatibility and licensing, and [ACCEPTANCE.md](ACCEPTANCE.md) for validation. The historical Freefall engineering notes below retain their original names and commands.
+
 # Freefall for Windows
 
 The Windows client: the shared Rust core (`../core`) plus real Windows

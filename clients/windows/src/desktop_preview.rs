@@ -28,7 +28,7 @@ pub struct Preview {
     cloud_capture: bool,
     cloud_private: bool,
     guide: bool,
-    guide_rect: Option<(freefall_client_core::guide::Mark, Instant)>,
+    guide_marks: Vec<(freefall_client_core::guide::Mark, Instant)>,
     pub phase: Phase,
     pub busy: bool,
     pub status: String,
@@ -44,7 +44,7 @@ impl Default for Preview {
             cloud_capture: false,
             cloud_private: false,
             guide: false,
-            guide_rect: None,
+            guide_marks: Vec::new(),
             phase: Phase::Idle,
             busy: false,
             status: "Start a simulated session.".into(),
@@ -320,17 +320,28 @@ impl Preview {
         Ok(())
     }
 
-    pub fn guide_rect(&self) -> Option<freefall_client_core::guide::Mark> {
+    pub fn guide_marks(&self) -> Vec<freefall_client_core::guide::Mark> {
         if self.phase != Phase::Ready || !self.guide {
-            return None;
+            return Vec::new();
         }
-        self.guide_rect
-            .filter(|(_, expires)| Instant::now() < *expires)
-            .map(|(rect, _)| rect)
+        let now = Instant::now();
+        self.guide_marks
+            .iter()
+            .filter(|(_, expires)| now < *expires)
+            .map(|(mark, _)| *mark)
+            .collect()
+    }
+
+    fn push_guide_mark(&mut self, mark: freefall_client_core::guide::Mark, now: Instant) {
+        self.guide_marks.retain(|(old, expires)| *expires > now && *old != mark);
+        if self.guide_marks.len() >= 8 {
+            self.guide_marks.remove(0);
+        }
+        self.guide_marks.push((mark, now + Duration::from_secs(5)));
     }
 
     pub fn clear_guide(&mut self) {
-        self.guide_rect = None;
+        self.guide_marks.clear();
     }
 
     fn install(&mut self, worker: DesktopWorker, offline: bool) {
@@ -340,7 +351,7 @@ impl Preview {
         self.cloud_capture = false;
         self.cloud_private = false;
         self.guide = false;
-        self.guide_rect = None;
+        self.guide_marks.clear();
         self.phase = Phase::Starting;
         self.busy = false;
         self.status = if offline {
@@ -358,7 +369,7 @@ impl Preview {
         }
         self.worker.as_ref().ok_or("no session")?.submit_text(text)?;
         self.busy = true;
-        self.guide_rect = None;
+        self.guide_marks.clear();
         self.status = if self.cloud {
             "Waiting for cloud response."
         } else if self.offline {
@@ -371,7 +382,7 @@ impl Preview {
     }
 
     pub fn stop(&mut self) {
-        self.guide_rect = None;
+        self.guide_marks.clear();
         if let Some(worker) = &self.worker {
             worker.request_stop();
             self.phase = Phase::Stopping;
@@ -428,11 +439,11 @@ impl Preview {
                     }
                     if let Some(observed) = &result.observed {
                         if observed["guide_clear"].as_bool() == Some(true) {
-                            self.guide_rect = None;
+                            self.guide_marks.clear();
                         } else if let Ok(rect) =
                             serde_json::from_value::<freefall_client_core::guide::Mark>(observed["guide_mark"].clone())
                         {
-                            self.guide_rect = Some((rect, Instant::now() + Duration::from_secs(5)));
+                            self.push_guide_mark(rect, Instant::now());
                         }
                     }
                 }
@@ -466,7 +477,7 @@ impl Preview {
         }
         if let Some(result) = worker.try_finish() {
             self.worker = None;
-            self.guide_rect = None;
+            self.guide_marks.clear();
             self.busy = false;
             if result.is_ok() {
                 self.phase = Phase::Idle;
@@ -562,5 +573,33 @@ mod tests {
         p.stop();
         until(&mut p, |p| !p.is_open());
         assert_eq!(p.phase, Phase::Idle);
+    }
+}
+
+
+#[cfg(test)]
+mod guide_mark_tests {
+    use super::*;
+    use freefall_client_core::guide::Mark;
+
+    #[test]
+    fn guide_marks_are_bounded_deduplicated_and_cleared() {
+        let mut preview = Preview {
+            phase: Phase::Ready,
+            guide: true,
+            ..Default::default()
+        };
+        let now = Instant::now();
+        for x in 0..10 {
+            preview.push_guide_mark(Mark::Rect([x, 0, 10, 10]), now);
+        }
+        assert_eq!(preview.guide_marks().len(), 8);
+        assert_eq!(preview.guide_marks()[0], Mark::Rect([2, 0, 10, 10]));
+        preview.push_guide_mark(Mark::Rect([9, 0, 10, 10]), now);
+        assert_eq!(preview.guide_marks().len(), 8);
+        preview.push_guide_mark(Mark::Ellipse([0, 0, 10, 10]), now + Duration::from_secs(6));
+        assert_eq!(preview.guide_marks.len(), 1);
+        preview.clear_guide();
+        assert!(preview.guide_marks().is_empty());
     }
 }

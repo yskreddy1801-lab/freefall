@@ -143,7 +143,7 @@ mod app {
     }
 
     thread_local! {
-        static GUIDE_OVERLAY: RefCell<freefall_windows::win::guide_overlay::GuideOverlay> = RefCell::new(Default::default());
+        static GUIDE_OVERLAY: RefCell<freefall_windows::win::guide_overlay::GuideScene> = RefCell::new(Default::default());
         static HUD: RefCell<freefall_windows::win::companion_hud::CompanionHud> = RefCell::new(Default::default());
         static UI: RefCell<Ui> = RefCell::new(Ui::default());
     }
@@ -264,9 +264,9 @@ mod app {
         if HUD.with_borrow_mut(|hud_window| hud_window.update(hud)).is_err() {
             UI.with_borrow_mut(|ui| ui.hud = false);
         }
-        let mark = UI.with_borrow(|ui| ui.preview.guide_rect());
-        enable(hwnd, CLEAR_GUIDE, mark.is_some());
-        if GUIDE_OVERLAY.with_borrow_mut(|overlay| overlay.update(mark)).is_err() {
+        let marks = UI.with_borrow(|ui| ui.preview.guide_marks());
+        enable(hwnd, CLEAR_GUIDE, !marks.is_empty());
+        if GUIDE_OVERLAY.with_borrow_mut(|overlay| overlay.update(&marks)).is_err() {
             UI.with_borrow_mut(|ui| ui.preview.clear_guide());
             set_text(
                 hwnd,
@@ -816,7 +816,7 @@ mod app {
             WM_DESTROY => {
                 disarm_ptt(hwnd, true);
                 let _ = HUD.with_borrow_mut(|hud| hud.update(None));
-                let _ = GUIDE_OVERLAY.with_borrow_mut(|overlay| overlay.update(None));
+                let _ = GUIDE_OVERLAY.with_borrow_mut(|overlay| overlay.update(&[]));
                 UI.with_borrow_mut(|ui| {
                     ui.voice.stop();
                     ui.speech.stop();
