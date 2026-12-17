@@ -204,6 +204,17 @@ impl Preview {
         })
     }
 
+    /// Consume a completed transcription exactly once, discarding its audio.
+    /// The caller must review the draft before submitting it to a model.
+    pub fn take_transcript(&mut self) -> Option<String> {
+        if self.is_busy() || self.phase != Phase::Recorded || self.transcript.trim().is_empty() {
+            return None;
+        }
+        let draft = std::mem::take(&mut self.transcript);
+        self.stop();
+        Some(draft)
+    }
+
     pub fn end_hold(&mut self) {
         if let Some(hold) = &self.hold {
             hold.released.store(true, Ordering::Release);
@@ -336,6 +347,38 @@ mod tests {
         *hold.heartbeat.lock().unwrap() = Instant::now() - HOLD_LEASE;
         assert!(!hold.alive(true));
         assert!(!hold.alive(false));
+    }
+
+    #[test]
+    fn completed_speech_draft_is_consumed_once_and_audio_discarded() {
+        let mut p = Preview::default();
+        assert!(p.take_transcript().is_none());
+        p.launch(Phase::Transcribing, |_| {
+            Ok((LocalPcm::new(vec![0; 4800])?, Some("describe this screen".into())))
+        })
+        .unwrap();
+        assert!(p.take_transcript().is_none());
+        finish(&mut p);
+        assert_eq!(p.take_transcript().as_deref(), Some("describe this screen"));
+        assert!(p.take_transcript().is_none());
+        assert!(!p.has_recording());
+        assert_eq!(p.phase, Phase::Idle);
+    }
+
+    #[test]
+    fn stopped_transcription_cannot_publish_late_draft() {
+        let mut p = Preview::default();
+        p.launch(Phase::Transcribing, |stop| {
+            while !stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Ok((LocalPcm::new(vec![0; 4800])?, Some("late draft".into())))
+        })
+        .unwrap();
+        p.stop();
+        finish(&mut p);
+        assert!(p.take_transcript().is_none());
+        assert!(!p.has_recording());
     }
 
     #[test]
