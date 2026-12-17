@@ -257,6 +257,26 @@ impl Preview {
         Ok(())
     }
 
+    #[cfg(windows)]
+    pub fn start_cloud_background(
+        &mut self,
+        python: std::path::PathBuf,
+        provider: crate::desktop_provider::PreparedProvider,
+        app: crate::private_apps::PrivateApp,
+        capture: CaptureDecision,
+        actions: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_cloud_background(python, provider, app, capture, actions)?;
+        self.install(worker, true);
+        self.cloud = true;
+        self.cloud_private = true;
+        self.status = "Opening approved private background UI Automation session.".into();
+        Ok(())
+    }
+
     fn install(&mut self, worker: DesktopWorker, offline: bool) {
         self.worker = Some(worker);
         self.offline = offline;
