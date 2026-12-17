@@ -73,7 +73,9 @@ pub fn run_cloud_device(
         Route::Realtime(provider, false),
         cancelled,
         update,
-        |stop, emit| crate::win::audio::stream_capture(microphone, MAX_STREAM_CAPTURE, || stop.load(Ordering::Acquire), emit),
+        |stop, emit| {
+            crate::win::audio::stream_capture(microphone, MAX_STREAM_CAPTURE, || stop.load(Ordering::Acquire), emit)
+        },
         |_, queue| crate::win::audio::stream_playback(speaker, queue, MAX_STREAM_PLAYBACK, || false),
     )
 }
