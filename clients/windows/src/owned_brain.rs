@@ -157,9 +157,10 @@ impl OwnedBrain {
         provider: &crate::desktop_provider::PreparedProvider,
         launch_only: bool,
         private_app: Option<&str>,
+        background: bool,
     ) -> Result<Self, String> {
         let token = credential()?;
-        let child = BrainProcess::spawn_cloud(python, port, &token, provider, launch_only, private_app)
+        let child = BrainProcess::spawn_cloud(python, port, &token, provider, launch_only, private_app, background)
             .map_err(|e| e.to_string())?;
         Ok(Self { child, token, port })
     }
