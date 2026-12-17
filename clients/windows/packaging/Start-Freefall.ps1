@@ -2,7 +2,7 @@
 # No key is accepted here; cloud applications use Windows Credential Manager.
 [CmdletBinding()]
 param(
-  [ValidateSet("Simulated", "OfflineBrain", "OfflineCapture", "OfflinePrivate", "LocalAudio", "LocalSpeech", "LocalDuplex", "CloudSynthetic", "CloudCapture", "CloudPrivate", "CloudBackground", "CloudLive")]
+  [ValidateSet("Simulated", "OfflineBrain", "OfflineCapture", "OfflinePrivate", "LocalAudio", "LocalSpeech", "LocalDuplex", "CloudSynthetic", "CloudCapture", "CloudPrivate", "CloudBackground", "CloudLive", "CloudLiveScreen")]
   [string] $Mode = "Simulated",
   [string] $Python,
   [string] $Provider,
@@ -11,9 +11,9 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $Bin = Join-Path $PSScriptRoot "bin"
-$Cloud = $Mode -in @("CloudSynthetic", "CloudCapture", "CloudPrivate", "CloudBackground", "CloudLive")
+$Cloud = $Mode -in @("CloudSynthetic", "CloudCapture", "CloudPrivate", "CloudBackground", "CloudLive", "CloudLiveScreen")
 if ($Cloud) {
-  if ($Mode -eq "CloudLive") {
+  if ($Mode -in @("CloudLive", "CloudLiveScreen")) {
     if ($Provider -cnotmatch '\Aopenai-realtime:[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z' -or $Provider.Contains("..")) {
       throw "Use openai-realtime:MODEL with a bare model name."
     }
@@ -45,6 +45,7 @@ switch ($Mode) {
   "CloudPrivate" { $LaunchArgs = @("--cloud-vault-private", $Python, $Provider) }
   "CloudBackground" { $LaunchArgs = @("--cloud-vault-background", $Python, $Provider) }
   "CloudLive" { $Binary = "freefall-live-window.exe"; $LaunchArgs = @("--cloud-vault", $Python, $Provider) }
+  "CloudLiveScreen" { $Binary = "freefall-live-window.exe"; $LaunchArgs = @("--cloud-vault-screen", $Python, $Provider) }
 }
 $Exe = Join-Path $Bin $Binary
 if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Preview binary missing: $Binary" }
