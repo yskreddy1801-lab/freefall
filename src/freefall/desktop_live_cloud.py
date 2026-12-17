@@ -1,21 +1,24 @@
-"""Single-use owned audio-only Realtime relay, no planner, tools or screen."""
+"""Single-use owned Realtime relay; screen input separately approved, no tools."""
 
 import argparse
 import asyncio
 import json
+from io import BytesIO
 import logging
 import math
 import os
 import struct
 import sys
 
+from PIL import Image
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from .desktop_cloud import session_data
-from .desktop_realtime import CHUNK_BYTES, MAX_CHUNKS, DesktopRealtime, live_route
+from .desktop_realtime import CHUNK_BYTES, MAX_CHUNKS, MAX_SCREEN_BYTES, MAX_SCREEN_FRAMES, DesktopRealtime, live_route
 from .live.base import LiveEvent
 from .server import Hub
+from .types import Frame
 
 HEADER = struct.Struct(">BdI")
 
@@ -39,6 +42,34 @@ class CloudInput:
             raise ValueError("invalid desktop Live input")
         self.seq = seq
         return pcm
+
+
+class ScreenInput:
+    def __init__(self):
+        self.seq = 0
+        self.stamp = None
+
+    def frame(self, msg):
+        kind, stamp, seq = HEADER.unpack_from(msg)
+        jpeg = msg[HEADER.size :]
+        if (
+            kind != 1
+            or not math.isfinite(stamp)
+            or stamp < 0
+            or (self.stamp is not None and stamp - self.stamp < 4)
+            or seq != self.seq + 1
+            or seq > MAX_SCREEN_FRAMES
+            or not 0 < len(jpeg) <= MAX_SCREEN_BYTES
+        ):
+            raise ValueError("invalid desktop Live screen input")
+        with Image.open(BytesIO(jpeg)) as image:
+            width, height = image.size
+            if image.format != "JPEG" or not 0 < width <= 1920 or not 0 < height <= 1920:
+                raise ValueError("invalid desktop Live image")
+            image.verify()
+        self.seq = seq
+        self.stamp = stamp
+        return Frame(jpeg, width, height, stamp, seq=seq)
 
 
 class FixtureBackend:
@@ -72,11 +103,15 @@ async def emit(ws, kind, **data):
     await ws.send(json.dumps({"type": kind, "data": data}, allow_nan=False))
 
 
-async def input_pump(ws, backend, spec):
+async def input_pump(ws, backend, spec, *, screen=False):
     gate = CloudInput(spec)
+    vision = ScreenInput() if screen else None
     async for msg in ws:
         if isinstance(msg, bytes):
-            await backend.send_audio(gate.audio(msg), 24000)
+            if msg and msg[0] == 1 and vision is not None:
+                await backend.send_frame(vision.frame(msg))
+            else:
+                await backend.send_audio(gate.audio(msg), 24000)
         elif json.loads(msg) == {"type": "live.stop", "data": {}}:
             return
         else:
@@ -130,10 +165,11 @@ async def output_pump(ws, backend):
 
 
 class CloudHub(Hub):
-    def __init__(self, token, spec, backend_factory):
+    def __init__(self, token, spec, backend_factory, *, screen=False):
         super().__init__(None, session_token=token)
         self.spec = spec
         self.backend_factory = backend_factory
+        self.screen = screen
         self.used = False
 
     async def websocket(self, ws):
@@ -149,13 +185,13 @@ class CloudHub(Hub):
                 await emit(ws, "session.created", provider=self.spec)
                 if json.loads(await ws.recv()) != {
                     "type": "live.start",
-                    "data": {"provider": self.spec, "speak": True},
+                    "data": {"provider": self.spec, "speak": True, **({"screen": True} if self.screen else {})},
                 }:
                     raise ValueError("approved Live selection required")
                 backend = self.backend_factory()
                 await backend.connect("", [])
                 await emit(ws, "live.state", on=True, provider=self.spec, audio_rate=24000)
-                inp = asyncio.create_task(input_pump(ws, backend, self.spec))
+                inp = asyncio.create_task(input_pump(ws, backend, self.spec, screen=self.screen))
                 out = asyncio.create_task(output_pump(ws, backend))
                 tasks = [inp, out]
                 done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -181,20 +217,22 @@ class CloudHub(Hub):
                 await backend.close()
 
 
-async def run(port, token, spec, endpoint, key, *, fixture=False):
+async def run(port, token, spec, endpoint, key, *, fixture=False, screen=False):
     if live_route(spec)[1] != endpoint:
         raise ValueError("Live endpoint mismatch")
-    factory = FixtureBackend if fixture else lambda: DesktopRealtime(spec, endpoint, key)
+    if fixture and screen:
+        raise ValueError("fixture cannot share a real screen")
+    factory = FixtureBackend if fixture else lambda: DesktopRealtime(spec, endpoint, key, screen=screen)
     logger = logging.getLogger("freefall.desktop.live.cloud")
     logger.setLevel(logging.WARNING)
     logger.propagate = False
     logger.addHandler(logging.NullHandler())
-    hub = CloudHub(token, spec, factory)
+    hub = CloudHub(token, spec, factory, screen=screen)
     async with serve(
         hub.websocket,
         "127.0.0.1",
         port,
-        max_size=8192,
+        max_size=MAX_SCREEN_BYTES + HEADER.size if screen else 8192,
         origins=[None],
         logger=logger,
         process_request=hub.authorize_handshake,
@@ -208,16 +246,17 @@ def main():
     parser.add_argument("--provider", required=True)
     parser.add_argument("--endpoint", required=True)
     parser.add_argument("--fixture", action="store_true")
+    parser.add_argument("--screen", action="store_true")
     args = parser.parse_args()
     token = os.environ.pop("FREEFALL_DESKTOP_SESSION_TOKEN", "")
     key = os.environ.pop("OPENAI_API_KEY", "")
     if not 1 <= args.port <= 65535 or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
         return 2
-    if args.fixture and (args.provider != "openai-realtime:test-model" or key != "test-only-key"):
+    if args.fixture and (args.screen or args.provider != "openai-realtime:test-model" or key != "test-only-key"):
         return 2
     if not args.fixture and (not key or len(key) > 4096 or any(not 33 <= ord(c) <= 126 for c in key)):
         return 2
-    asyncio.run(run(args.port, token, args.provider, args.endpoint, key, fixture=args.fixture))
+    asyncio.run(run(args.port, token, args.provider, args.endpoint, key, fixture=args.fixture, screen=args.screen))
     return 0
 
 
