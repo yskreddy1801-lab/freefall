@@ -147,6 +147,7 @@ impl PreparedProvider {
         self
     }
 
+    #[cfg(windows)]
     pub(crate) fn private_mcp(&self) -> bool {
         self.private_mcp
     }

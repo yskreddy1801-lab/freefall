@@ -2,11 +2,14 @@
 //! executable input. Only the native desktop opts in to showing these marks.
 
 use crate::plan::Mapping;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mark {
     Clear,
     Rect([i32; 4]),
+    Ellipse([i32; 4]),
+    Arrow([i32; 4]),
 }
 
 pub fn mark(line: &str, mapping: Option<Mapping>) -> Result<Option<Mark>, String> {
@@ -63,7 +66,30 @@ pub fn mark(line: &str, mapping: Option<Mapping>) -> Result<Option<Mark>, String
     if rect.iter().any(|v| !v.is_finite() || *v < -32768.0 || *v > 32768.0) {
         return Err("guide mark exceeds desktop bounds".into());
     }
-    Ok(Some(Mark::Rect(rect.map(|v| v as i32))))
+    let rect = rect.map(|v| v as i32);
+    if verb == "circle" {
+        return Ok(Some(Mark::Ellipse(rect)));
+    }
+    if verb == "arrow" {
+        let [x, y, to_x, to_y] = nums.as_slice() else {
+            return Err("invalid arrow".into());
+        };
+        let points = [
+            (left + *x as f64 * sx).round(),
+            (top + *y as f64 * sy).round(),
+            (left + *to_x as f64 * sx).round(),
+            (top + *to_y as f64 * sy).round(),
+        ];
+        if points.iter().any(|v| !v.is_finite() || *v < -32768.0 || *v > 32768.0) {
+            return Err("guide arrow exceeds desktop bounds".into());
+        }
+        let points = points.map(|v| v as i32);
+        if points[0..2] == points[2..4] {
+            return Err("guide arrow has no length".into());
+        }
+        return Ok(Some(Mark::Arrow(points)));
+    }
+    Ok(Some(Mark::Rect(rect)))
 }
 
 #[cfg(test)]
@@ -82,8 +108,13 @@ mod tests {
         );
         assert_eq!(
             mark("circle 40 40 10", Some(m)).unwrap(),
-            Some(Mark::Rect([60, 60, 40, 40]))
+            Some(Mark::Ellipse([60, 60, 40, 40]))
         );
+        assert_eq!(
+            mark("arrow 10 20 30 40", Some(m)).unwrap(),
+            Some(Mark::Arrow([20, 40, 60, 80]))
+        );
+        assert!(mark("arrow 10 20 10 20", Some(m)).is_err());
         assert_eq!(mark("clear", None).unwrap(), Some(Mark::Clear));
         assert_eq!(mark("click 10 20", Some(m)).unwrap(), None);
         for bad in [

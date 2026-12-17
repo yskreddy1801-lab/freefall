@@ -37,10 +37,9 @@ all native binaries, launch plans, Start Menu shortcut, launcher open/close
 and uninstall. MSI is unsigned; CI success does not replace user acceptance.
 
 Remaining limits: foreground loss cancels Live; real cloud providers require
-credentials and separately approved test data. Guide is legacy highlights,
+credentials and separately approved test data. Guide renders bounded rectangle, ellipse and arrow shapes,
 not full drawing parity. The status HUD is not the complete macOS animated
-companion. Native MCP attachment to an approved owned session is not yet
-implemented. Installer signing and physical acceptance remain release gates.
+companion. Native MCP supports private read-only attachment; acting MCP tools remain disabled. Installer signing and physical acceptance remain release gates.
 
 
 ### Private MCP mode

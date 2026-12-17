@@ -1,5 +1,6 @@
 //! Opt-in, status-only native companion. No model text or captured pixels.
 use windows::Win32::Foundation::{COLORREF, HWND};
+use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, HGDIOBJ, SetWindowRgn};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GetSystemMetrics, LWA_ALPHA, SM_CXSCREEN, SW_SHOWNOACTIVATE,
     SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowTextW, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
@@ -40,6 +41,15 @@ impl CompanionHud {
             }
             .map_err(|_| "companion window unavailable")?;
             self.hwnd = Some(hwnd);
+            // SAFETY: transfer a rounded region only on success. The HUD is
+            // non-activating and excluded from screenshots before being shown.
+            unsafe {
+                let region = CreateRoundRectRgn(0, 0, 250, 42, 24, 24);
+                if !region.0.is_null() && SetWindowRgn(hwnd, Some(region), true) == 0 {
+                    let _ = DeleteObject(HGDIOBJ(region.0));
+                }
+            }
+            crate::win::ui::apply_font(hwnd);
             // SAFETY: never display the HUD unless capture exclusion succeeds.
             if unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) }.is_err() {
                 self.clear();

@@ -1,6 +1,10 @@
-//! Non-activating, click-through, capture-excluded highlight rectangles.
+//! Non-activating, click-through, capture-excluded Guide shapes.
 
-use windows::Win32::Foundation::{COLORREF, HWND};
+use freefall_client_core::guide::Mark;
+use windows::Win32::Foundation::{COLORREF, HWND, POINT};
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateEllipticRgn, CreatePolygonRgn, DeleteObject, HGDIOBJ, HRGN, RGN_DIFF, SetWindowRgn, WINDING,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, LWA_ALPHA, SW_SHOWNOACTIVATE, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
     ShowWindow, WDA_EXCLUDEFROMCAPTURE, WINDOW_STYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
@@ -11,7 +15,7 @@ use windows::core::w;
 #[derive(Default)]
 pub struct GuideOverlay {
     windows: Vec<HWND>,
-    rect: Option<[i32; 4]>,
+    rect: Option<Mark>,
 }
 
 impl GuideOverlay {
@@ -23,13 +27,35 @@ impl GuideOverlay {
         self.rect = None;
     }
 
-    pub fn update(&mut self, rect: Option<[i32; 4]>) -> Result<(), String> {
+    pub fn update(&mut self, rect: Option<Mark>) -> Result<(), String> {
         if self.rect == rect {
             return Ok(());
         }
         self.clear();
-        let Some([x, y, w, h]) = rect else {
+        let Some(mark) = rect else {
             return Ok(());
+        };
+        let [x, y, w, h] = match mark {
+            Mark::Clear => return Ok(()),
+            Mark::Rect(rect) => rect,
+            Mark::Ellipse(rect) => {
+                let [_, _, w, h] = rect;
+                if !(1..=32768).contains(&w) || !(1..=32768).contains(&h) {
+                    return Err("invalid ellipse size".into());
+                }
+                let region = ellipse_region(w, h)?;
+                self.shaped(rect, region)?;
+                self.rect = Some(mark);
+                return Ok(());
+            }
+            Mark::Arrow(points) => {
+                let (bounds, polygon) = arrow_polygon(points)?;
+                // SAFETY: fixed finite polygon within the validated local window bounds.
+                let region = unsafe { CreatePolygonRgn(&polygon, WINDING) };
+                self.shaped(bounds, region)?;
+                self.rect = Some(mark);
+                return Ok(());
+            }
         };
         if w < 1 || h < 1 || w > 32768 || h > 32768 {
             return Err("invalid Guide overlay size".into());
@@ -77,6 +103,116 @@ impl GuideOverlay {
         self.rect = rect;
         Ok(())
     }
+
+    fn shaped(&mut self, [x, y, w, h]: [i32; 4], region: HRGN) -> Result<(), String> {
+        if region.0.is_null() {
+            return Err("Guide region unavailable".into());
+        }
+        // SAFETY: own UI thread; the region is transferred to Windows only
+        // when SetWindowRgn succeeds. Otherwise release it ourselves.
+        let result = unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP | WINDOW_STYLE(6),
+                x,
+                y,
+                w,
+                h,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        let hwnd = match result {
+            Ok(hwnd) => hwnd,
+            Err(_) => {
+                unsafe { let _ = DeleteObject(HGDIOBJ(region.0)); }
+                return Err("Guide window unavailable".into());
+            }
+        };
+        self.windows.push(hwnd);
+        if unsafe { SetWindowRgn(hwnd, Some(region), true) } == 0 {
+            unsafe { let _ = DeleteObject(HGDIOBJ(region.0)); }
+            self.clear();
+            return Err("Guide region rejected".into());
+        }
+        let result = unsafe {
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 235, LWA_ALPHA)
+                .and_then(|_| SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE))
+        };
+        if result.is_err() {
+            self.clear();
+            return Err("Guide capture exclusion unavailable".into());
+        }
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        Ok(())
+    }
+}
+
+fn ellipse_region(w: i32, h: i32) -> Result<HRGN, String> {
+    // SAFETY: bounded sizes, explicit ownership of both temporary GDI regions.
+    unsafe {
+        let outer = CreateEllipticRgn(0, 0, w, h);
+        if outer.0.is_null() {
+            return Err("Guide ellipse unavailable".into());
+        }
+        if w > 8 && h > 8 {
+            let inner = CreateEllipticRgn(4, 4, w - 4, h - 4);
+            if inner.0.is_null() {
+                let _ = DeleteObject(HGDIOBJ(outer.0));
+                return Err("Guide ellipse unavailable".into());
+            }
+            let result = CombineRgn(Some(outer), Some(outer), Some(inner), RGN_DIFF);
+            let _ = DeleteObject(HGDIOBJ(inner.0));
+            if result.0 == 0 {
+                let _ = DeleteObject(HGDIOBJ(outer.0));
+                return Err("Guide ellipse rejected".into());
+            }
+        }
+        Ok(outer)
+    }
+}
+
+fn arrow_polygon([x, y, tx, ty]: [i32; 4]) -> Result<([i32; 4], [POINT; 7]), String> {
+    if [x, y, tx, ty].iter().any(|v| !(-32768..=32768).contains(v)) {
+        return Err("invalid arrow coordinates".into());
+    }
+    let dx = f64::from(tx - x);
+    let dy = f64::from(ty - y);
+    let len = dx.hypot(dy);
+    if len < 1.0 {
+        return Err("empty arrow".into());
+    }
+    let (ux, uy) = (dx / len, dy / len);
+    let head = 20.0_f64.min(len / 2.0);
+    let wing = 10.0_f64.min(head / 2.0);
+    let shaft = 3.0_f64.min(wing);
+    let left = x.min(tx) - 12;
+    let top = y.min(ty) - 12;
+    let width = (x - tx).abs() + 25;
+    let height = (y - ty).abs() + 25;
+    if width > 32768 || height > 32768 {
+        return Err("arrow exceeds desktop bounds".into());
+    }
+    let point = |a: f64, b: f64| POINT {
+        x: (f64::from(x - left) + ux * a - uy * b).round() as i32,
+        y: (f64::from(y - top) + uy * a + ux * b).round() as i32,
+    };
+    Ok((
+        [left, top, width, height],
+        [
+            point(0.0, -shaft),
+            point(len - head, -shaft),
+            point(len - head, -wing),
+            point(len, 0.0),
+            point(len - head, wing),
+            point(len - head, shaft),
+            point(0.0, shaft),
+        ],
+    ))
 }
 
 impl Drop for GuideOverlay {

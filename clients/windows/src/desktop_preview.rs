@@ -28,7 +28,7 @@ pub struct Preview {
     cloud_capture: bool,
     cloud_private: bool,
     guide: bool,
-    guide_rect: Option<([i32; 4], Instant)>,
+    guide_rect: Option<(freefall_client_core::guide::Mark, Instant)>,
     pub phase: Phase,
     pub busy: bool,
     pub status: String,
@@ -320,7 +320,7 @@ impl Preview {
         Ok(())
     }
 
-    pub fn guide_rect(&self) -> Option<[i32; 4]> {
+    pub fn guide_rect(&self) -> Option<freefall_client_core::guide::Mark> {
         if self.phase != Phase::Ready || !self.guide {
             return None;
         }
@@ -429,7 +429,7 @@ impl Preview {
                     if let Some(observed) = &result.observed {
                         if observed["guide_clear"].as_bool() == Some(true) {
                             self.guide_rect = None;
-                        } else if let Ok(rect) = serde_json::from_value::<[i32; 4]>(observed["guide_rect"].clone()) {
+                        } else if let Ok(rect) = serde_json::from_value::<freefall_client_core::guide::Mark>(observed["guide_mark"].clone()) {
                             self.guide_rect = Some((rect, Instant::now() + Duration::from_secs(5)));
                         }
                     }

@@ -301,7 +301,16 @@ class DesktopHub(Hub):
 
 
 async def run(
-    port, token, spec, endpoint, *, launch_only=False, private_app=None, background=False, guide=False, drive=False,
+    port,
+    token,
+    spec,
+    endpoint,
+    *,
+    launch_only=False,
+    private_app=None,
+    background=False,
+    guide=False,
+    drive=False,
     private_mcp=False,
 ):
     if private_mcp and (sys.platform != "win32" or not private_app or launch_only or background or guide or drive):

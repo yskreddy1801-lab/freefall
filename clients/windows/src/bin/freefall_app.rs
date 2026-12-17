@@ -136,7 +136,11 @@ mod app {
                 "Local setup passed. Model access and billing are checked only during an approved session.",
             );
         } else {
-            set_text(hwnd, STATUS, "Local launch configuration passed. No device or provider was opened.");
+            set_text(
+                hwnd,
+                STATUS,
+                "Local launch configuration passed. No device or provider was opened.",
+            );
         }
         Ok(())
     }
@@ -194,17 +198,13 @@ mod app {
 
     extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match msg {
-            WM_COMMAND
-                if (wp.0 & 0xffff) as i32 == CHECK_SETUP && ((wp.0 >> 16) & 0xffff) as u32 == BN_CLICKED =>
-            {
+            WM_COMMAND if (wp.0 & 0xffff) as i32 == CHECK_SETUP && ((wp.0 >> 16) & 0xffff) as u32 == BN_CLICKED => {
                 if let Err(error) = check_setup(hwnd) {
                     set_text(hwnd, STATUS, &error);
                 }
                 LRESULT(0)
             }
-            WM_COMMAND
-                if (wp.0 & 0xffff) as i32 == CREDENTIALS && ((wp.0 >> 16) & 0xffff) as u32 == BN_CLICKED =>
-            {
+            WM_COMMAND if (wp.0 & 0xffff) as i32 == CREDENTIALS && ((wp.0 >> 16) & 0xffff) as u32 == BN_CLICKED => {
                 match open_credentials() {
                     Ok(()) => set_text(
                         hwnd,

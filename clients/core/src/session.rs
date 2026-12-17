@@ -504,9 +504,7 @@ impl<T: Transport> Client<T> {
                 .and_then(|seq| self.frames.iter().find(|(s, _)| *s == seq).map(|(_, m)| *m));
             match crate::guide::mark(&c.line, mapping)? {
                 Some(crate::guide::Mark::Clear) => return Ok(json!({"via":"guide-preview","guide_clear":true})),
-                Some(crate::guide::Mark::Rect(rect)) => {
-                    return Ok(json!({"via":"guide-preview","guide_rect":rect}));
-                }
+                Some(mark) => return Ok(json!({"via":"guide-preview","guide_mark":mark})),
                 None => {}
             }
         }
