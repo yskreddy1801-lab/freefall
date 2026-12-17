@@ -349,6 +349,15 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
           rustup default "$RUST_TOOLCHAIN"
+      - name: Parse Windows packaging scripts
+        shell: pwsh
+        run: |
+          Get-ChildItem clients/windows/packaging -Filter "*.ps1" | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw "Invalid PowerShell in $($_.Name): $($errors -join '; ')" }
+          }
       - name: Build the pinned MSI
         shell: pwsh
         run: clients/windows/packaging/build-msi.ps1

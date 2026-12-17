@@ -22,6 +22,7 @@ mod app {
     use std::process::{Child, Command, Stdio};
 
     use freefall_windows::app_launcher::{LaunchMode, MODES};
+    use freefall_windows::desktop_provider::PreparedProvider;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -42,6 +43,8 @@ mod app {
     const START: i32 = 104;
     const STATUS: i32 = 105;
     const MODE_HELP: i32 = 106;
+    const CHECK_SETUP: i32 = 107;
+    const CREDENTIALS: i32 = 108;
 
     #[derive(Default)]
     struct State {
@@ -95,6 +98,8 @@ mod app {
         for (id, enabled) in [
             (MODE, !busy),
             (START, !busy && mode.is_some()),
+            (CHECK_SETUP, !busy && mode.is_some()),
+            (CREDENTIALS, !busy && mode.is_some_and(LaunchMode::cloud)),
             (PYTHON, !busy && mode.is_some_and(LaunchMode::needs_python)),
             (PROVIDER, !busy && mode.is_some_and(LaunchMode::cloud)),
         ] {
@@ -103,6 +108,49 @@ mod app {
                 let _ = unsafe { EnableWindow(control, enabled) };
             }
         }
+    }
+
+    fn check_setup(hwnd: HWND) -> Result<(), String> {
+        let mode = selection(hwnd)?;
+        let python = PathBuf::from(text(hwnd, PYTHON)?);
+        let provider = if mode.cloud() {
+            text(hwnd, PROVIDER)?
+        } else {
+            String::new()
+        };
+        let plan = mode.plan(Some(&python), provider.trim())?;
+        let bin = STATE.with_borrow(|s| s.bin.clone());
+        if !bin.join(plan.binary).is_file() {
+            return Err("Installed application component is missing.".into());
+        }
+        if mode.cloud() {
+            // Only the exact approved Generic Credential; no network calls.
+            let _credential = if mode.realtime() {
+                PreparedProvider::from_live_windows_vault(provider.trim())?
+            } else {
+                PreparedProvider::from_windows_vault(provider.trim())?
+            };
+            set_text(hwnd, STATUS, "Local setup passed. Model access and billing are checked only during an approved session.");
+        } else {
+            set_text(hwnd, STATUS, "Local launch configuration passed. No device or provider was opened.");
+        }
+        Ok(())
+    }
+
+    fn open_credentials() -> Result<(), String> {
+        let root = std::env::var_os("SystemRoot").ok_or("Windows system directory unavailable")?;
+        let executable = PathBuf::from(root).join("System32").join("control.exe");
+        if !executable.is_absolute() || !executable.is_file() {
+            return Err("Windows Credential Manager unavailable".into());
+        }
+        Command::new(executable)
+            .args(["/name", "Microsoft.CredentialManager"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "Could not open Windows Credential Manager")?;
+        Ok(())
     }
 
     fn launch(hwnd: HWND) -> Result<(), String> {
@@ -142,6 +190,23 @@ mod app {
 
     extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match msg {
+            WM_COMMAND
+                if (wp.0 & 0xffff) as i32 == CHECK_SETUP && ((wp.0 >> 16) & 0xffff) as u32 == BN_CLICKED =>
+            {
+                if let Err(error) = check_setup(hwnd) {
+                    set_text(hwnd, STATUS, &error);
+                }
+                LRESULT(0)
+            }
+            WM_COMMAND
+                if (wp.0 & 0xffff) as i32 == CREDENTIALS && ((wp.0 >> 16) & 0xffff) as u32 == BN_CLICKED =>
+            {
+                match open_credentials() {
+                    Ok(()) => set_text(hwnd, STATUS, "Add a Generic Credential under Windows Credentials, then Check setup."),
+                    Err(error) => set_text(hwnd, STATUS, &error),
+                }
+                LRESULT(0)
+            }
             WM_COMMAND if (wp.0 & 0xffff) as i32 == START && ((wp.0 >> 16) & 0xffff) as u32 == BN_CLICKED => {
                 if let Err(error) = launch(hwnd) {
                     set_text(hwnd, STATUS, &error);
@@ -335,7 +400,7 @@ mod app {
                     hwnd,
                     w!("STATIC"),
                     w!(
-                        "Set API keys in Windows Credential Manager: Freefall/desktop/provider/openai or /openrouter. Never paste a key here."
+                        "Add a Generic Credential: Freefall/desktop/provider/openai or Freefall/desktop/provider/openrouter. Never paste an API key here."
                     ),
                     204,
                     0,
@@ -348,6 +413,22 @@ mod app {
                     START,
                     WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                     [24, 342, 200, 38],
+                )?;
+                child(
+                    hwnd,
+                    w!("BUTTON"),
+                    w!("Check setup"),
+                    CHECK_SETUP,
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                    [236, 342, 190, 38],
+                )?;
+                child(
+                    hwnd,
+                    w!("BUTTON"),
+                    w!("Credential Manager"),
+                    CREDENTIALS,
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                    [438, 342, 236, 38],
                 )?;
                 child(
                     hwnd,
