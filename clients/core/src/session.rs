@@ -425,6 +425,11 @@ impl<T: Transport> Client<T> {
         };
         let event = BrainEvent::parse(&text)?;
         self.handle(&event)?;
+        if let BrainEvent::ConfirmRequest(request) = &event {
+            if !self.pending_confirm.as_ref().is_some_and(|(id, _)| id == &request.confirm_id) {
+                return Ok(None);
+            }
+        }
         Ok(Some(event))
     }
 
@@ -775,5 +780,59 @@ impl<T: Transport> Client<T> {
 impl<T: Transport> Drop for Client<T> {
     fn drop(&mut self) {
         let _ = self.release_input();
+    }
+}
+
+#[cfg(test)]
+mod interactive_confirmation_tests {
+    use super::*;
+    use crate::fakes;
+    use crate::transport::mem_pair;
+
+    #[test]
+    fn approval_matches_pending_id_and_expires() {
+        let (transport, mut peer) = mem_pair();
+        let (backends, _) = fakes::backends(None);
+        let mut cfg = ClientConfig::new("test");
+        cfg.mode = Mode::Background;
+        let mut client = Client::new(cfg, transport, backends);
+        client.enable_interactive_confirm().unwrap();
+        client.session = Some("test".into());
+        let request = |id: &str| {
+            BrainEvent::ConfirmRequest(ConfirmRequest {
+                confirm_id: id.into(),
+                cmd_id: None,
+                summary: "Test approval".into(),
+                countdown_s: 60.0,
+            })
+        };
+        client.handle(&request("first")).unwrap();
+        client.answer_confirmation("wrong", true).unwrap();
+        assert!(client.pending_confirm.is_some());
+        assert!(peer.recv(Duration::from_millis(1)).unwrap().is_none());
+        client.answer_confirmation("first", true).unwrap();
+        let Some(Incoming::Text(reply)) = peer.recv(Duration::from_millis(100)).unwrap() else {
+            panic!("missing confirmation reply");
+        };
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["data"]["confirm_id"], "first");
+        assert_eq!(reply["data"]["approved"], true);
+        client.answer_confirmation("first", true).unwrap();
+        assert!(peer.recv(Duration::from_millis(1)).unwrap().is_none());
+
+        client.handle(&request("second")).unwrap();
+        client.pending_confirm.as_mut().unwrap().1 = Instant::now() - Duration::from_secs(1);
+        client.answer_confirmation("second", true).unwrap();
+        let Some(Incoming::Text(reply)) = peer.recv(Duration::from_millis(100)).unwrap() else {
+            panic!("missing expired reply");
+        };
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["data"]["approved"], false);
+        client.handle(&request("third")).unwrap();
+        client.stop().unwrap();
+        assert!(client.pending_confirm.is_none());
+        client.answer_confirmation("third", true).unwrap();
+        assert!(matches!(peer.recv(Duration::from_millis(100)).unwrap(), Some(Incoming::Text(_))));
+        assert!(peer.recv(Duration::from_millis(1)).unwrap().is_none());
     }
 }

@@ -481,8 +481,7 @@ impl Preview {
                     self.reply = say.text.chars().take(4096).collect();
                     self.reply_revision = self.reply_revision.wrapping_add(1);
                 }
-                Some(BrainEvent::TaskUpdated(task)) if task.state == "done" => {
-                    self.confirmation = None;
+                Some(BrainEvent::TaskUpdated(task)) if task.state == "done" && self.confirmation.is_none() => {
                     self.busy = false;
                     self.status = if self.cloud {
                         "Cloud request completed."

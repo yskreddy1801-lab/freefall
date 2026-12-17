@@ -21,6 +21,7 @@
 //! (checked from a Mac with `make check-windows`).
 
 pub mod app_launcher;
+pub mod app_settings;
 pub mod audio;
 pub mod audio_preview;
 pub mod audio_stream;

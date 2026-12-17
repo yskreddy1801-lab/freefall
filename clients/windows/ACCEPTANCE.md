@@ -61,3 +61,6 @@ Verify Anthropic and Gemini using their respective existing Freefall/desktop/pro
 
 ### Interactive action approvals
 In a private Background or Drive session, verify a sensitive action produces the exact action summary and explicit Approve/Reject controls. Verify rejection, expiration, Stop and Escape never approve it. Approval applies to the current request ID only, not later actions. Existing target, input and password-field protections still apply.
+
+### Launcher preferences
+Save mode/model, close and reopen launcher, verify selection restored without automatically starting a session. Reset settings restores Simulation. Preferences are stored in `%LOCALAPPDATA%\\SaiVaAI\\preferences.json`; no keys, interpreter paths or approval state are saved.

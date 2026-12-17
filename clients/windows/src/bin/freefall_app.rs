@@ -22,6 +22,7 @@ mod app {
     use std::process::{Child, Command, Stdio};
 
     use freefall_windows::app_launcher::{LaunchMode, MODES};
+    use freefall_windows::app_settings::{self, Preferences};
     use freefall_windows::desktop_provider::PreparedProvider;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
@@ -45,6 +46,8 @@ mod app {
     const MODE_HELP: i32 = 106;
     const CHECK_SETUP: i32 = 107;
     const CREDENTIALS: i32 = 108;
+    const SAVE_SETTINGS: i32 = 109;
+    const RESET_SETTINGS: i32 = 110;
 
     #[derive(Default)]
     struct State {
@@ -97,6 +100,8 @@ mod app {
         }
         for (id, enabled) in [
             (MODE, !busy),
+            (SAVE_SETTINGS, !busy),
+            (RESET_SETTINGS, !busy),
             (START, !busy && mode.is_some()),
             (CHECK_SETUP, !busy && mode.is_some()),
             (CREDENTIALS, !busy && mode.is_some_and(LaunchMode::cloud)),
@@ -108,6 +113,38 @@ mod app {
                 let _ = unsafe { EnableWindow(control, enabled) };
             }
         }
+    }
+
+    fn save_settings(hwnd: HWND) -> Result<(), String> {
+        let mode = selection(hwnd)?;
+        let model = text(hwnd, PROVIDER)?;
+        let preferences = Preferences::new(mode, model.trim())?;
+        let path = app_settings::path().ok_or("settings directory unavailable")?;
+        app_settings::save(&path, &preferences)?;
+        set_text(hwnd, STATUS, "Saved mode and model only. Capture, actions and audio always require fresh approval.");
+        Ok(())
+    }
+
+    fn restore_settings(hwnd: HWND, preferences: &Preferences) {
+        if let Some(index) = MODES.iter().position(|(mode, _)| *mode == preferences.mode) {
+            // SAFETY: owned combo box, index from fixed catalog.
+            unsafe {
+                if let Ok(combo) = GetDlgItem(Some(hwnd), MODE) {
+                    SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(index)), None);
+                }
+            }
+        }
+        set_text(hwnd, PROVIDER, &preferences.provider);
+        render(hwnd);
+    }
+
+    fn reset_settings(hwnd: HWND) -> Result<(), String> {
+        let path = app_settings::path().ok_or("settings directory unavailable")?;
+        let preferences = Preferences::default();
+        app_settings::save(&path, &preferences)?;
+        restore_settings(hwnd, &preferences);
+        set_text(hwnd, STATUS, "Settings reset. Existing Windows credentials were not changed.");
+        Ok(())
     }
 
     fn check_setup(hwnd: HWND) -> Result<(), String> {
@@ -198,6 +235,18 @@ mod app {
 
     extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match msg {
+            WM_COMMAND if (wp.0 & 0xffff) as i32 == SAVE_SETTINGS && ((wp.0 >> 16) & 0xffff) as u32 == BN_CLICKED => {
+                if let Err(error) = save_settings(hwnd) {
+                    set_text(hwnd, STATUS, &error);
+                }
+                LRESULT(0)
+            }
+            WM_COMMAND if (wp.0 & 0xffff) as i32 == RESET_SETTINGS && ((wp.0 >> 16) & 0xffff) as u32 == BN_CLICKED => {
+                if let Err(error) = reset_settings(hwnd) {
+                    set_text(hwnd, STATUS, &error);
+                }
+                LRESULT(0)
+            }
             WM_COMMAND if (wp.0 & 0xffff) as i32 == CHECK_SETUP && ((wp.0 >> 16) & 0xffff) as u32 == BN_CLICKED => {
                 if let Err(error) = check_setup(hwnd) {
                     set_text(hwnd, STATUS, &error);
@@ -339,7 +388,7 @@ mod app {
                 100,
                 100,
                 720,
-                510,
+                560,
                 None,
                 None,
                 Some(instance.into()),
@@ -440,17 +489,36 @@ mod app {
                 )?;
                 child(
                     hwnd,
+                    w!("BUTTON"),
+                    w!("Save settings"),
+                    SAVE_SETTINGS,
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                    [24, 395, 200, 32],
+                )?;
+                child(
+                    hwnd,
+                    w!("BUTTON"),
+                    w!("Reset settings"),
+                    RESET_SETTINGS,
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                    [236, 395, 190, 32],
+                )?;
+                child(
+                    hwnd,
                     w!("STATIC"),
                     w!("No devices, capture or network opened."),
                     STATUS,
                     0,
-                    [24, 398, 650, 44],
+                    [24, 440, 650, 44],
                 )?;
                 Ok(())
             };
             controls().map_err(|e| e.to_string())?;
             if python.is_file() {
                 set_text(hwnd, PYTHON, &python.to_string_lossy());
+            }
+            if let Some(preferences) = app_settings::path().and_then(|path| app_settings::load(&path).ok()) {
+                restore_settings(hwnd, &preferences);
             }
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 150, None) == 0 {

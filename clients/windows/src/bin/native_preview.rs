@@ -1201,7 +1201,14 @@ mod app {
                 AUTO_VOICE,
                 [478, 532, 192, 32],
             )?;
-            child(hwnd, w!("STATIC"), w!("No action awaiting approval."), 0, CONFIRM_TEXT, [24, 580, 646, 48])?;
+            child(
+                hwnd,
+                w!("EDIT"),
+                w!("No action awaiting approval."),
+                (WS_BORDER | WS_VSCROLL).0 | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32,
+                CONFIRM_TEXT,
+                [24, 580, 646, 48],
+            )?;
             child(hwnd, w!("BUTTON"), w!("Approve action"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32, CONFIRM_YES, [24, 632, 200, 34])?;
             child(hwnd, w!("BUTTON"), w!("Reject action"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32, CONFIRM_NO, [236, 632, 200, 34])?;
             render(hwnd);
