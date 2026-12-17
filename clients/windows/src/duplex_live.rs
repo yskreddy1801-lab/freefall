@@ -7,7 +7,9 @@ use std::sync::mpsc::{TryRecvError, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use freefall_client_core::backend::Capture;
 use freefall_client_core::media::{self, MediaKind};
+use freefall_client_core::privacy::{self, CaptureScope};
 use freefall_client_core::transport::{Incoming, Transport};
 use serde_json::json;
 
@@ -20,12 +22,15 @@ const SPEC: &str = "fake:windows-live-preview";
 const CAPTURE_TIME: Duration = Duration::from_secs(5);
 const PLAYBACK_TIME: Duration = Duration::from_secs(12);
 const INPUT_CAPACITY: usize = 5;
+const SCREEN_INTERVAL: Duration = Duration::from_secs(5);
+const MAX_SCREEN_FRAMES: u32 = 60;
+const MAX_SCREEN_BYTES: usize = 1 << 20;
 
 enum Route<'a> {
     #[cfg(test)]
     Fixture,
     LocalDevice,
-    Realtime(&'a crate::desktop_provider::PreparedProvider, bool),
+    Realtime(&'a crate::desktop_provider::PreparedProvider, bool, bool),
 }
 
 struct Cleanup<'a> {
@@ -63,6 +68,7 @@ pub fn run_cloud_device(
     provider: &crate::desktop_provider::PreparedProvider,
     microphone: AudioConsent,
     speaker: AudioConsent,
+    screen: crate::desktop_session::CaptureDecision,
     cancelled: impl Fn() -> bool,
     update: impl FnMut(&LivePreview),
 ) -> Result<LivePreview, String> {
@@ -70,7 +76,7 @@ pub fn run_cloud_device(
         python,
         microphone,
         speaker,
-        Route::Realtime(provider, false),
+        Route::Realtime(provider, false, screen == crate::desktop_session::CaptureDecision::Approved),
         cancelled,
         update,
         |stop, emit| {
@@ -97,7 +103,8 @@ fn run_duplex(
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     drop(listener);
-    let extended = matches!(&route, Route::Realtime(_, false));
+    let extended = matches!(&route, Route::Realtime(_, false, _));
+    let screen = matches!(&route, Route::Realtime(_, false, true));
     let (owner, spec, mut state) = match route {
         #[cfg(test)]
         Route::Fixture => (
@@ -110,10 +117,10 @@ fn run_duplex(
             SPEC,
             LivePreview::default(),
         ),
-        Route::Realtime(provider, fixture) => {
+        Route::Realtime(provider, fixture, screen) => {
             provider.live_disclosure()?;
             (
-                OwnedBrain::spawn_realtime(python, port, provider, fixture)?,
+                OwnedBrain::spawn_realtime(python, port, provider, fixture, screen)?,
                 provider.spec(),
                 LivePreview::for_provider(provider.spec())?,
             )
@@ -130,7 +137,11 @@ fn run_duplex(
         }})
         .to_string(),
     )?;
-    transport.send_text(json!({"type":"live.start","data":{"provider":spec,"speak":true}}).to_string())?;
+    let mut start_data = json!({"provider":spec,"speak":true});
+    if screen {
+        start_data["screen"] = json!(true);
+    }
+    transport.send_text(json!({"type":"live.start","data":start_data}).to_string())?;
     let deadline = Instant::now() + Duration::from_secs(22);
     while state.phase == LivePhase::Starting {
         if cancelled() || Instant::now() >= deadline {
@@ -149,6 +160,7 @@ fn run_duplex(
     let stop = AtomicBool::new(false);
     let queue = PlaybackQueue::default();
     let (tx, rx) = sync_channel::<Vec<u8>>(INPUT_CAPACITY);
+    let (screen_tx, screen_rx) = sync_channel::<Vec<u8>>(1);
     thread::scope(|scope| {
         let cleanup = Cleanup {
             stop: &stop,
@@ -169,10 +181,39 @@ fn run_duplex(
             })
         });
         let playback_thread = scope.spawn(move || playback(stop_ref, queue_ref));
+        let screen_thread = screen.then(|| {
+            scope.spawn(move || {
+                let _apartment = crate::desktop_runtime::Apartment::enter()?;
+                let mut capture = crate::win::capture::WinCapture::primary_only(None)?;
+                let bounds = capture.display_bounds(1).ok_or("primary display unavailable")?;
+                let plan = privacy::plan_capture(&CaptureScope::FullScreen { display: 1 }, bounds, &[])
+                    .map_err(|_| "screen scope unavailable")?;
+                while !stop_ref.load(Ordering::Acquire) {
+                    let frame = capture.grab(1, &plan)?;
+                    if frame.owner.is_some() || frame.jpeg.is_empty() || frame.jpeg.len() > MAX_SCREEN_BYTES {
+                        return Err("invalid Live screen frame".into());
+                    }
+                    if stop_ref.load(Ordering::Acquire) {
+                        break;
+                    }
+                    match screen_tx.try_send(frame.jpeg) {
+                        Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => {}
+                        Err(std::sync::mpsc::TrySendError::Disconnected(_)) => break,
+                    }
+                    let until = Instant::now() + SCREEN_INTERVAL;
+                    while !stop_ref.load(Ordering::Acquire) && Instant::now() < until {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                }
+                Ok::<(), String>(())
+            })
+        });
         let outcome: Result<(), String> = (|| {
             let start = Instant::now();
             let deadline = start + Duration::from_secs(if extended { 310 } else { 10 });
             let mut seq = 0u32;
+            let mut screen_seq = 0u32;
+            let mut last_screen: Option<Instant> = None;
             let mut capture_end = None;
             let mut generation = state.voice_generation();
             loop {
@@ -205,6 +246,27 @@ fn run_duplex(
                 }
                 if cancelled() {
                     return Err("local Live cancelled".into());
+                }
+                if screen {
+                    if screen_thread.as_ref().is_some_and(|worker| worker.is_finished()) {
+                        return Err("Live screen capture ended early".into());
+                    }
+                    if screen_seq < MAX_SCREEN_FRAMES
+                        && last_screen.is_none_or(|last| last.elapsed() >= SCREEN_INTERVAL)
+                        && let Ok(jpeg) = screen_rx.try_recv()
+                    {
+                        if cancelled() {
+                            return Err("Live screen sharing cancelled".into());
+                        }
+                        screen_seq += 1;
+                        transport.send_binary(media::encode(
+                            MediaKind::ScreenFrame,
+                            start.elapsed().as_secs_f64(),
+                            screen_seq,
+                            &jpeg,
+                        ))?;
+                        last_screen = Some(Instant::now());
+                    }
                 }
                 match transport.recv(Duration::from_millis(15))? {
                     Some(Incoming::Text(text)) => {
@@ -257,7 +319,11 @@ fn run_duplex(
         drop(transport);
         let capture_result = capture_thread.join().map_err(|_| "Live capture worker failed")?;
         let playback_result = playback_thread.join().map_err(|_| "Live playback worker failed")?;
+        let screen_result = screen_thread.map(|worker| worker.join().map_err(|_| "Live screen worker failed"));
         outcome?;
+        if let Some(result) = screen_result {
+            result??;
+        }
         capture_result?;
         playback_result?;
         update(&state);
@@ -294,7 +360,7 @@ mod tests {
             Path::new(&python),
             AudioConsent::Approved,
             AudioConsent::Approved,
-            Route::Realtime(&provider, true),
+            Route::Realtime(&provider, true, false),
             || false,
             |_| updates += 1,
             |_, emit| {
