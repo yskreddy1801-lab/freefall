@@ -9,7 +9,7 @@ import httpx
 import pytest
 from PIL import Image
 
-from freefall.desktop_cloud import PrivateFrames, checked_message, read_only_answer, session_data
+from freefall.desktop_cloud import DesktopSession, PrivateFrames, checked_message, read_only_answer, session_data
 from freefall.desktop_cloud_http import DesktopCloudProvider
 from freefall.desktop_provider import prepare
 from freefall.providers.base import ProviderError
@@ -350,3 +350,31 @@ def test_new_vision_routes_use_correct_payload_and_credentials(monkeypatch, tmp_
         )]
 
     assert asyncio.run(collect()) == ["hello"]
+
+
+def test_mcp_task_policy_respects_explicit_session_approval(monkeypatch):
+    from freefall.server.session import Session
+
+    async def delegated(self, op, **args):
+        return (op, args)
+
+    monkeypatch.setattr(Session, "call", delegated)
+    session = object.__new__(DesktopSession)
+    session.local = False
+    session.target_app = "fixture.exe"
+    session.capture_mode = "app"
+    session.mode = "background"
+    session.mcp_enabled = True
+    assert asyncio.run(session.call("run_task", text="Inspect the approved application")) == (
+        "run_task", {"text": "Inspect the approved application"}
+    )
+    for op, args in [
+        ("set_mode", {"mode": "drive"}),
+        ("run_task", {"text": "test", "provider": "other:model"}),
+        ("act", {"lines": ["click 1 1"]}),
+    ]:
+        with pytest.raises(ValueError):
+            asyncio.run(session.call(op, **args))
+    session.mcp_enabled = False
+    with pytest.raises(ValueError):
+        asyncio.run(session.call("run_task", text="test"))

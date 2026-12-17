@@ -203,9 +203,11 @@ async def read_only_answer(provider, frame, text, max_tokens):
 
 class DesktopSession(Session):
     async def call(self, op, **args):
-        # MCP never switches mode/model, acts, or falls back to local capture.
-        if self.local or self.mode != "dry-run":
+        # MCP cannot change the approved app, provider or mode.
+        if not getattr(self, "mcp_enabled", False) or not self.private_capture or self.mode not in ("dry-run", "background"):
             raise ValueError("private MCP session unavailable")
+        if op == "session_status" and not args:
+            return {"mode": self.mode, "label": self.status, "task_id": self.current, "actions": self.mode == "background"}
         if op in ("observe", "tasks", "stop") and not args:
             return await super().call(op)
         if op == "task_status" and set(args) == {"id"} and type(args["id"]) is int and args["id"] > 0:
@@ -253,7 +255,7 @@ class DesktopSession(Session):
 
 
 class DesktopHub(Hub):
-    def __init__(self, cfg, token, *, launch_only=False, private_app=None, background=False, guide=False, drive=False):
+    def __init__(self, cfg, token, *, launch_only=False, private_app=None, background=False, guide=False, drive=False, private_mcp=False):
         super().__init__(cfg, session_token=token)
         self.used = False
         self.launch_only = launch_only
@@ -261,6 +263,7 @@ class DesktopHub(Hub):
         self.background = background
         self.guide = guide
         self.drive = drive
+        self.private_mcp = private_mcp
 
     async def websocket(self, ws):
         if self.used or ws.request.path != "/v1/session":
@@ -268,6 +271,7 @@ class DesktopHub(Hub):
             return
         self.used = True
         session = DesktopSession(self.cfg, ws)
+        session.mcp_enabled = self.private_mcp
         try:
             await session.create(
                 session_data(
@@ -313,8 +317,8 @@ async def run(
     drive=False,
     private_mcp=False,
 ):
-    if private_mcp and (sys.platform != "win32" or not private_app or launch_only or background or guide or drive):
-        raise ValueError("MCP requires an approved private read-only Windows session")
+    if private_mcp and (sys.platform != "win32" or not private_app or launch_only or guide or drive):
+        raise ValueError("MCP requires an approved private Windows session")
     logger = logging.getLogger("freefall.desktop.cloud")
     logger.setLevel(logging.WARNING)
     logger.propagate = False
@@ -331,6 +335,7 @@ async def run(
             background=background,
             guide=guide,
             drive=drive,
+            private_mcp=private_mcp,
         )
         async with serve(
             hub.websocket,

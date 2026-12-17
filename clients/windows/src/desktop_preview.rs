@@ -33,6 +33,7 @@ pub struct Preview {
     pub busy: bool,
     pub status: String,
     pub reply: String,
+    pub reply_revision: u64,
 }
 
 impl Default for Preview {
@@ -49,6 +50,7 @@ impl Default for Preview {
             busy: false,
             status: "Start a simulated session.".into(),
             reply: String::new(),
+            reply_revision: 0,
         }
     }
 }
@@ -373,6 +375,7 @@ impl Preview {
         }
         self.worker.as_ref().ok_or("no session")?.submit_text(text)?;
         self.busy = true;
+        self.reply.clear();
         self.guide_marks.clear();
         self.status = if self.cloud {
             "Waiting for cloud response."
@@ -453,7 +456,10 @@ impl Preview {
                 }
             }
             match update.event {
-                Some(BrainEvent::Say(say)) => self.reply = say.text.chars().take(4096).collect(),
+                Some(BrainEvent::Say(say)) => {
+                    self.reply = say.text.chars().take(4096).collect();
+                    self.reply_revision = self.reply_revision.wrapping_add(1);
+                }
                 Some(BrainEvent::TaskUpdated(task)) if task.state == "done" => {
                     self.busy = false;
                     self.status = if self.cloud {

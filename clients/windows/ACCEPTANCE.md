@@ -53,3 +53,8 @@ list/status, read-only questions and cancellation are available. Raw actions,
 provider/mode changes and other operations are denied. Stop the native session
 and verify the descriptor is removed and requests fail. This mode does not
 provide full upstream MCP action parity.
+
+
+### Additional provider and interaction checks
+
+Verify Anthropic and Gemini using their respective existing Freefall/desktop/provider/VENDOR Generic Credentials. Verify Ollama with an installed image-capable local model at 127.0.0.1:11434; no cloud credential is sent. Auto voice requires approval for the current session and never repeats an earlier answer when enabled. Private actions + local MCP allows a separately approved MCP client to submit tasks through the same native Background action policy. Use `SaiVaAI-mcp.exe --print-config ABSOLUTE_SESSION_DESCRIPTOR` to produce the local client configuration. Mode and provider changes and raw MCP command injection remain disallowed.

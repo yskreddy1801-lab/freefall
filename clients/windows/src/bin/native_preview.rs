@@ -10,8 +10,12 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let mcp = args.first().is_some_and(|arg| arg == "--cloud-vault-private-mcp");
-    let background = args.first().is_some_and(|arg| arg == "--cloud-vault-background");
+    let mcp = args
+        .first()
+        .is_some_and(|arg| arg == "--cloud-vault-private-mcp" || arg == "--cloud-vault-background-mcp");
+    let background = args
+        .first()
+        .is_some_and(|arg| arg == "--cloud-vault-background" || arg == "--cloud-vault-background-mcp");
     let guide = args.first().is_some_and(|arg| arg == "--cloud-vault-guide");
     let drive = args.first().is_some_and(|arg| arg == "--cloud-vault-drive");
     let private = mcp
@@ -42,6 +46,7 @@ fn main() {
             if (flag == "--cloud-vault-capture"
                 || flag == "--cloud-vault-private"
                 || flag == "--cloud-vault-private-mcp"
+                || flag == "--cloud-vault-background-mcp"
                 || flag == "--cloud-vault-background"
                 || flag == "--cloud-vault-guide"
                 || flag == "--cloud-vault-drive")
@@ -83,7 +88,7 @@ mod app {
     use freefall_windows::desktop_provider::PreparedProvider;
     use freefall_windows::desktop_session::CaptureDecision;
     use freefall_windows::private_apps::{self, PrivateApp};
-    use freefall_windows::voice_preview::{VoicePreview, approved_text};
+    use freefall_windows::voice_preview::{AutoNarration, VoicePreview, approved_text};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -118,12 +123,14 @@ mod app {
     const CLEAR_GUIDE: i32 = 113;
     const HUD_TOGGLE: i32 = 114;
     const ARM_PTT: i32 = 115;
+    const AUTO_VOICE: i32 = 116;
     const HOTKEY_ID: i32 = 900;
 
     #[derive(Default)]
     struct Ui {
         preview: Preview,
         voice: VoicePreview,
+        auto_voice: AutoNarration,
         speech: SpeechPreview,
         closing: bool,
         offline_python: Option<PathBuf>,
@@ -261,6 +268,11 @@ mod app {
             },
         );
         enable(hwnd, ARM_PTT, armed || arm_allowed);
+        let (auto, available) = UI.with_borrow(|ui| {
+            (ui.auto_voice.enabled(), !ui.closing && !ui.prompting && ui.preview.phase == Phase::Ready)
+        });
+        set_text(hwnd, AUTO_VOICE, if auto { "Auto voice: On" } else { "Auto voice: Off" });
+        enable(hwnd, AUTO_VOICE, available);
         if HUD.with_borrow_mut(|hud_window| hud_window.update(hud)).is_err() {
             UI.with_borrow_mut(|ui| ui.hud = false);
         }
@@ -404,6 +416,38 @@ mod app {
         if cancel || finish {
             disarm_ptt(hwnd, cancel);
         }
+    }
+
+    fn toggle_auto_voice(hwnd: HWND) -> Result<(), String> {
+        if UI.with_borrow_mut(|ui| {
+            if ui.auto_voice.enabled() {
+                ui.auto_voice.set(false, ui.preview.reply_revision);
+                ui.voice.stop();
+                true
+            } else {
+                false
+            }
+        }) {
+            return Ok(());
+        }
+        UI.with_borrow_mut(|ui| ui.prompting = true);
+        render(hwnd);
+        // SAFETY: owned, default-No dialog. Approval is for this session only.
+        let approved = unsafe {
+            MessageBoxW(
+                Some(hwnd),
+                w!("Automatically read new assistant replies aloud with the local Windows voice during this session? Nearby people may hear the content. Turn Auto voice off or stop the session to revoke."),
+                w!("SaiVa AI automatic voice consent"),
+                MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
+            ) == IDYES
+        };
+        UI.with_borrow_mut(|ui| {
+            ui.prompting = false;
+            if approved && !ui.closing && ui.preview.phase == Phase::Ready {
+                ui.auto_voice.set(true, ui.preview.reply_revision);
+            }
+        });
+        Ok(())
     }
 
     fn speak_response(hwnd: HWND) -> Result<(), String> {
@@ -621,9 +665,11 @@ mod app {
                         && unsafe {
                             MessageBoxW(
                                 Some(hwnd),
-                                w!(
-                                    "Allow a local MCP client with access to the session descriptor in your Windows user profile to read this selected application's screenshots, submit read-only questions to the approved provider, inspect tasks and cancel tasks? The MCP client may retain or forward screenshots. No computer actions, mode changes or provider changes are allowed. Stop session or Close revokes access."
-                                ),
+                                if background {
+                                    w!("Allow the approved local MCP client to submit tasks that may operate this selected application's supported accessibility controls, read its screenshots and cancel tasks? The client may retain or forward data. Existing action safety checks apply. No mode or provider changes. Stop session revokes access.")
+                                } else {
+                                    w!("Allow a local MCP client to observe the approved private application, submit read-only questions, inspect tasks and cancel tasks? The client may retain or forward screenshots. Stop session revokes access.")
+                                },
                                 w!("SaiVa AI private MCP consent"),
                                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
                             ) == IDYES
@@ -648,7 +694,7 @@ mod app {
                             ),
                             (Some(path), Some(provider)) if vault && background => ui.preview.start_cloud_background(
                                 path,
-                                provider,
+                                if mcp { provider.approve_private_mcp() } else { provider },
                                 app,
                                 CaptureDecision::Approved,
                                 CaptureDecision::Approved,
@@ -702,6 +748,7 @@ mod app {
                 Ok(())
             }
             SPEAK => speak_response(hwnd),
+            AUTO_VOICE => toggle_auto_voice(hwnd),
             RECORD_SPEECH => speech_command(hwnd, false),
             TRANSCRIBE_SPEECH => speech_command(hwnd, true),
             CLEAR_GUIDE => {
@@ -752,6 +799,7 @@ mod app {
                 let (close, draft) = UI.with_borrow_mut(|ui| {
                     ui.preview.poll();
                     if ui.preview.phase != Phase::Ready {
+                        ui.auto_voice.set(false, ui.preview.reply_revision);
                         ui.voice.stop();
                         ui.speech.stop();
                     }
@@ -776,6 +824,18 @@ mod app {
                     };
                     if ui.voice.poll().is_some_and(|result| result.is_err()) && ui.preview.phase == Phase::Ready {
                         ui.preview.status = "System voice unavailable or playback failed.".into();
+                    }
+                    let ready = !ui.closing
+                        && !ui.prompting
+                        && ui.preview.phase == Phase::Ready
+                        && !ui.preview.busy
+                        && !ui.voice.is_busy()
+                        && !ui.speech.is_busy()
+                        && ui.ptt_until.is_none();
+                    if let Some(text) = ui.auto_voice.next(ready, ui.preview.reply_revision, &ui.preview.reply) {
+                        if ui.voice.speak(AudioConsent::Approved, &text).is_err() {
+                            ui.preview.status = "Automatic voice unavailable.".into();
+                        }
                     }
                     let close = ui.closing
                         && !ui.prompting
@@ -911,7 +971,9 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                if mcp {
+                if mcp && background {
+                    w!("SaiVa AI — private MCP actions")
+                } else if mcp {
                     w!("SaiVa AI — private MCP assistant")
                 } else if drive {
                     w!("SaiVa AI — private Drive")
@@ -941,7 +1003,9 @@ mod app {
             child(
                 hwnd,
                 w!("STATIC"),
-                if mcp {
+                if mcp && background {
+                    w!("PRIVATE MCP ACTIONS — approved app only; Stop to revoke")
+                } else if mcp {
                     w!("PRIVATE MCP — approved local client; Stop to revoke")
                 } else if drive {
                     w!("PRIVATE DRIVE — selected foreground app only; Stop or Esc twice")
@@ -1107,6 +1171,14 @@ mod app {
                 WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                 ARM_PTT,
                 [226, 532, 240, 32],
+            )?;
+            child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Auto voice: Off"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                AUTO_VOICE,
+                [478, 532, 192, 32],
             )?;
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 150, None) == 0 {

@@ -15,6 +15,7 @@ pub enum LaunchMode {
     CloudCapture,
     CloudPrivate,
     CloudPrivateMcp,
+    CloudBackgroundMcp,
     CloudBackground,
     CloudDrive,
     CloudGuide,
@@ -22,7 +23,7 @@ pub enum LaunchMode {
     CloudLiveScreen,
 }
 
-pub const MODES: [(LaunchMode, &str); 16] = [
+pub const MODES: [(LaunchMode, &str); 17] = [
     (LaunchMode::Simulated, "Simulation (no devices or provider)"),
     (LaunchMode::OfflineBrain, "Offline brain test"),
     (LaunchMode::OfflineCapture, "Offline screen capture"),
@@ -34,6 +35,7 @@ pub const MODES: [(LaunchMode, &str); 16] = [
     (LaunchMode::CloudCapture, "AI with primary screen"),
     (LaunchMode::CloudPrivate, "AI with private application"),
     (LaunchMode::CloudPrivateMcp, "Private AI + local MCP"),
+    (LaunchMode::CloudBackgroundMcp, "Private actions + local MCP"),
     (LaunchMode::CloudBackground, "Private background actions"),
     (LaunchMode::CloudDrive, "Private foreground Drive"),
     (LaunchMode::CloudGuide, "Visual Guide"),
@@ -61,6 +63,7 @@ impl LaunchMode {
             Self::CloudCapture => "Ask questions about your approved primary display. No computer actions.",
             Self::CloudPrivate => "Ask questions about one approved application. No computer actions.",
             Self::CloudPrivateMcp => "Share the approved private application with a local MCP client, read-only.",
+            Self::CloudBackgroundMcp => "Allow an approved local MCP client to submit private UI Automation tasks.",
             Self::CloudBackground => "Operate supported controls in one approved application using UI Automation.",
             Self::CloudDrive => "Perform limited input in the approved foreground application.",
             Self::CloudGuide => "Receive read-only visual guidance and temporary highlights.",
@@ -80,6 +83,7 @@ impl LaunchMode {
                 | Self::CloudCapture
                 | Self::CloudPrivate
                 | Self::CloudPrivateMcp
+                | Self::CloudBackgroundMcp
                 | Self::CloudBackground
                 | Self::CloudDrive
                 | Self::CloudGuide
@@ -114,6 +118,7 @@ impl LaunchMode {
             Self::CloudCapture => ("freefall-native-preview.exe", Some("--cloud-vault-capture")),
             Self::CloudPrivate => ("freefall-native-preview.exe", Some("--cloud-vault-private")),
             Self::CloudPrivateMcp => ("freefall-native-preview.exe", Some("--cloud-vault-private-mcp")),
+            Self::CloudBackgroundMcp => ("freefall-native-preview.exe", Some("--cloud-vault-background-mcp")),
             Self::CloudBackground => ("freefall-native-preview.exe", Some("--cloud-vault-background")),
             Self::CloudDrive => ("freefall-native-preview.exe", Some("--cloud-vault-drive")),
             Self::CloudGuide => ("freefall-native-preview.exe", Some("--cloud-vault-guide")),

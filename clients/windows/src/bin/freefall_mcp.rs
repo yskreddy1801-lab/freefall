@@ -7,8 +7,9 @@ fn tools() -> Value {
         {"name":"saiva_observe","description":"Read the approved private screenshot","inputSchema":{"type":"object","additionalProperties":false}},
         {"name":"saiva_tasks","description":"List current session tasks","inputSchema":{"type":"object","additionalProperties":false}},
         {"name":"saiva_task_status","description":"Inspect one task","inputSchema":{"type":"object","properties":{"id":{"type":"integer","minimum":1}},"required":["id"],"additionalProperties":false}},
-        {"name":"saiva_run_task","description":"Ask a read-only question about the approved app","inputSchema":{"type":"object","properties":{"text":{"type":"string","maxLength":2048}},"required":["text"],"additionalProperties":false}},
-        {"name":"saiva_stop","description":"Cancel the current task","inputSchema":{"type":"object","additionalProperties":false}}
+        {"name":"saiva_run_task","description":"Submit a question or task in the approved private session; actions require Background MCP mode","inputSchema":{"type":"object","properties":{"text":{"type":"string","maxLength":2048}},"required":["text"],"additionalProperties":false}},
+        {"name":"saiva_stop","description":"Cancel the current task","inputSchema":{"type":"object","additionalProperties":false}},
+        {"name":"saiva_session_status","description":"Read approved session mode and task state","inputSchema":{"type":"object","additionalProperties":false}}
     ]})
 }
 
@@ -18,6 +19,7 @@ fn operation(params: &Value) -> Result<Value, &'static str> {
     match params["name"].as_str() {
         Some("saiva_observe") if args.is_empty() => Ok(json!({"op":"observe"})),
         Some("saiva_tasks") if args.is_empty() => Ok(json!({"op":"tasks"})),
+        Some("saiva_session_status") if args.is_empty() => Ok(json!({"op":"session_status"})),
         Some("saiva_stop") if args.is_empty() => Ok(json!({"op":"stop"})),
         Some("saiva_task_status")
             if args.len() == 1 && args.get("id").and_then(Value::as_u64).is_some_and(|id| id > 0) =>
@@ -127,7 +129,9 @@ fn forward(_: &std::path::Path, _: Value) -> Result<Value, String> {
 
 fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let path = args.next().map(std::path::PathBuf::from);
+    let first = args.next();
+    let print_config = first.as_deref() == Some(std::ffi::OsStr::new("--print-config"));
+    let path = if print_config { args.next() } else { first }.map(std::path::PathBuf::from);
     let Some(path) = path.filter(|p| {
         p.is_absolute()
             && p.file_name()
@@ -139,6 +143,13 @@ fn main() -> io::Result<()> {
     };
     if args.next().is_some() {
         std::process::exit(2);
+    }
+    if print_config {
+        let exe = std::env::current_exe()?;
+        let config = json!({"mcpServers":{"saiva-ai":{"command":exe,"args":[path]}}});
+        serde_json::to_writer_pretty(io::stdout().lock(), &config)?;
+        println!();
+        return Ok(());
     }
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();

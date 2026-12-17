@@ -1,4 +1,4 @@
-//! Explicit, bounded response narration. No automatic reading of model text.
+//! Explicit, bounded response narration, including session-approved automatic replies.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +21,32 @@ pub fn approved_text(consent: AudioConsent, text: &str) -> Result<String, String
         return Err("response is empty, too long, or contains unsupported controls".into());
     }
     Ok(text.to_owned())
+}
+
+/// Track each new answer exactly once. Approval is deliberately not persisted.
+#[derive(Default)]
+pub struct AutoNarration {
+    enabled: bool,
+    seen: u64,
+}
+
+impl AutoNarration {
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn set(&mut self, enabled: bool, revision: u64) {
+        self.enabled = enabled;
+        self.seen = revision;
+    }
+
+    pub fn next(&mut self, ready: bool, revision: u64, text: &str) -> Option<String> {
+        if !self.enabled || !ready || self.seen == revision {
+            return None;
+        }
+        self.seen = revision;
+        approved_text(AudioConsent::Approved, text).ok()
+    }
 }
 
 struct Job {
@@ -105,6 +131,19 @@ mod tests {
         }
         assert!(approved_text(AudioConsent::Approved, &"a".repeat(MAX_REPLY_UNITS + 1)).is_err());
         assert_eq!(approved_text(AudioConsent::Approved, "<audio/>").unwrap(), "<audio/>");
+    }
+
+    #[test]
+    fn automatic_replies_require_approval_and_are_not_repeated() {
+        let mut auto = AutoNarration::default();
+        assert!(auto.next(true, 1, "old").is_none());
+        auto.set(true, 1);
+        assert!(auto.next(true, 1, "old").is_none());
+        assert!(auto.next(false, 2, "new").is_none());
+        assert_eq!(auto.next(true, 2, "new").as_deref(), Some("new"));
+        assert!(auto.next(true, 2, "new").is_none());
+        auto.set(false, 2);
+        assert!(auto.next(true, 3, "later").is_none());
     }
 
     #[test]
