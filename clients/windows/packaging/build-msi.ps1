@@ -47,6 +47,7 @@ foreach ($Binary in @("freefall-windows", "freefall-native-preview", "freefall-a
   Copy-Item (Join-Path $TargetDir "release\$Binary.exe") (Join-Path $Stage "bin")
 }
 Copy-Item (Join-Path $Here "Freefall-preview.cmd") $Stage
+Copy-Item (Join-Path $Here "Start-Freefall.ps1") $Stage
 
 Write-Host "2/4 standalone Python, checked"
 $Archive = Join-Path $Out "python.tar.gz"
