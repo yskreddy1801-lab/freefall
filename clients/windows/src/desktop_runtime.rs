@@ -215,6 +215,22 @@ pub fn start_cloud_private(
     start_cloud(python, provider, decision, Some(app.scope()?), true, false)
 }
 
+/// Explicitly approved private UI Automation mode. Raw pointer/keyboard events
+/// are not enabled; the core's existing element validation and deny-by-default
+/// confirmation policy remain in effect.
+pub fn start_cloud_background(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    app: crate::private_apps::PrivateApp,
+    capture: CaptureDecision,
+    actions: CaptureDecision,
+) -> Result<DesktopWorker, String> {
+    if capture != CaptureDecision::Approved || actions != CaptureDecision::Approved {
+        return Err("both private sharing and background actions require approval".into());
+    }
+    start_cloud_mode(python, provider, capture, Some(app.scope()?), true, false, true)
+}
+
 fn start_cloud(
     python: PathBuf,
     provider: crate::desktop_provider::PreparedProvider,
@@ -223,6 +239,38 @@ fn start_cloud(
     capture: bool,
     launch_only: bool,
 ) -> Result<DesktopWorker, String> {
+    start_cloud_mode(python, provider, decision, private_scope, capture, launch_only, false)
+}
+
+struct ElementOnlyInput;
+
+impl freefall_client_core::backend::Input for ElementOnlyInput {
+    fn name(&self) -> &'static str {
+        "win32-uia-only"
+    }
+
+    fn post(
+        &mut self,
+        _events: &[freefall_client_core::plan::PlannedEvent],
+        _mode: Mode,
+        _target: Option<freefall_client_core::privacy::TargetBinding>,
+    ) -> Result<&'static str, String> {
+        Err("raw input is disabled in private background preview".into())
+    }
+}
+
+fn start_cloud_mode(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    decision: CaptureDecision,
+    private_scope: Option<CaptureScope>,
+    capture: bool,
+    launch_only: bool,
+    background: bool,
+) -> Result<DesktopWorker, String> {
+    if background && (!capture || private_scope.as_ref().and_then(CaptureScope::binding).is_none()) {
+        return Err("background requires real private capture".into());
+    }
     if decision != CaptureDecision::Approved {
         return Err("cloud sharing was not approved".into());
     }
@@ -242,7 +290,7 @@ fn start_cloud(
             CaptureScope::Private { name, .. } => Some(name.as_str()),
             _ => None,
         };
-        let owner = OwnedBrain::spawn_cloud(&python, port, &provider, launch_only, private_app)?;
+        let owner = OwnedBrain::spawn_cloud(&python, port, &provider, launch_only, private_app, background)?;
         let transport = owner.into_transport(STARTUP_BUDGET, cancelled)?;
         if cancelled() {
             return Err("desktop startup cancelled".into());
@@ -257,6 +305,10 @@ fn start_cloud(
                 backends.probe = Box::new(win::probe::WinProbe);
             }
             backends.capture = Box::new(win::capture::WinCapture::primary_only(scope.binding())?);
+            if background {
+                backends.ax = Box::new(win::ax::WinAx::new()?);
+                backends.input = Box::new(ElementOnlyInput);
+            }
             let monitor = win::monitor::Monitor::start()?;
             Box::new(move || monitor.drain())
         } else {
@@ -265,7 +317,11 @@ fn start_cloud(
         if cancelled() {
             return Err("desktop startup cancelled".into());
         }
-        let session = DesktopSession::start(transport, backends, Mode::DryRun, scope, decision, monitor)?;
+        let session = if background {
+            DesktopSession::start_background(transport, backends, scope, decision, CaptureDecision::Approved, monitor)?
+        } else {
+            DesktopSession::start(transport, backends, Mode::DryRun, scope, decision, monitor)?
+        };
         Ok((session, apartment))
     })
 }
