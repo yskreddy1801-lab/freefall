@@ -39,7 +39,7 @@ pub struct DesktopLaunch {
 // https://devblogs.microsoft.com/oldnewthing/20211105-00/?p=105878
 static PROCESS_MTA: OnceLock<Result<(), String>> = OnceLock::new();
 
-fn retain_process_mta() -> Result<(), String> {
+pub(crate) fn retain_process_mta() -> Result<(), String> {
     PROCESS_MTA
         .get_or_init(|| {
             // SAFETY: called after successful RoInitialize, outside DLL
