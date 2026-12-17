@@ -287,9 +287,13 @@ mod app {
             MessageBoxW(
                 Some(hwnd),
                 if transcribe {
-                    w!("Transcribe this recording using the installed local Whisper model? The resulting text replaces the Request field for review. Nothing is sent until you press Send.")
+                    w!(
+                        "Transcribe this recording using the installed local Whisper model? The resulting text replaces the Request field for review. Nothing is sent until you press Send."
+                    )
                 } else {
-                    w!("Record the default microphone for up to five seconds? Audio stays local. Stop or Discard cancels.")
+                    w!(
+                        "Record the default microphone for up to five seconds? Audio stays local. Stop or Discard cancels."
+                    )
                 },
                 w!("Freefall local speech consent"),
                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
@@ -412,7 +416,9 @@ mod app {
                         && unsafe {
                             MessageBoxW(
                                 Some(hwnd),
-                                w!("Allow Freefall to read the selected application's non-password accessibility controls and values, send that data to the selected provider, and operate its supported controls? Buttons and text may change real data. Raw mouse and keyboard injection and confirmation-required operations are denied. Use a disposable test app. Stop or Close ends permission. Approve private background actions?"),
+                                w!(
+                                    "Allow Freefall to read the selected application's non-password accessibility controls and values, send that data to the selected provider, and operate its supported controls? Buttons and text may change real data. Raw mouse and keyboard injection and confirmation-required operations are denied. Use a disposable test app. Stop or Close ends permission. Approve private background actions?"
+                                ),
                                 w!("Freefall private action consent"),
                                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
                             ) == IDYES
