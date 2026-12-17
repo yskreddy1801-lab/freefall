@@ -27,7 +27,12 @@ _ALLOWED = frozenset(
 )
 
 
-def session_data(raw, *, private_app=None):
+def session_data(raw, *, private_app=None, background=False):
+    if background and not private_app:
+        raise ValueError("background requires private target")
+    mode = "background" if background else "dry-run"
+    modes = ["dry-run", "background"] if background else ["dry-run"]
+    backend = "win32-uia-only" if background else "dry-run"
     if not isinstance(raw, str):
         raise ValueError("expected session.create")
     event = json.loads(raw)
@@ -35,13 +40,13 @@ def session_data(raw, *, private_app=None):
         raise ValueError("expected session.create")
     data = event["data"]
     if (
-        data.get("mode") != "dry-run"
-        or data.get("modes") != ["dry-run"]
+        data.get("mode") != mode
+        or data.get("modes") != modes
         or data.get("drive_consent") is True
         or data.get("target_app") != private_app
         or data.get("capture") not in (None, "app" if private_app else "screen")
         or data.get("platform") != "windows"
-        or data.get("input_backend") != "dry-run"
+        or data.get("input_backend") != backend
     ):
         raise ValueError("desktop cloud requires primary-display dry-run")
     displays = data.get("displays")
@@ -49,19 +54,21 @@ def session_data(raw, *, private_app=None):
         raise ValueError("desktop cloud requires display 1")
     # No extra capabilities, notes or live provider selection.
     return {
-        "mode": "dry-run",
-        "modes": ["dry-run"],
+        "mode": mode,
+        "modes": modes,
         "displays": displays,
         "platform": "windows",
         "capture": "app" if private_app else "screen",
         "target_app": private_app,
         "app_notes": False,
         "confirmations": True,
-        "capabilities": [],
+        "capabilities": ["ax.query", "ax.elements"] if background else [],
     }
 
 
-def checked_message(msg, *, launch_only=False, private_app=None):
+def checked_message(msg, *, launch_only=False, private_app=None, background=False):
+    if background and not private_app:
+        raise ValueError("background requires private target")
     if isinstance(msg, bytes):
         # Binary media kind 1 is a screen frame; no microphone/voice data.
         if not msg or msg[0] != 1:
@@ -72,6 +79,19 @@ def checked_message(msg, *, launch_only=False, private_app=None):
     data = event["data"]
     if not isinstance(data, dict):
         raise ValueError("desktop cloud event not enabled")
+    if background and kind in ("ax.elements", "ax.result"):
+        # Native UIA is scoped by PID and process creation time. Do not enable
+        # these messages for read-only sessions.
+        elements = data.get("elements")
+        if elements is not None and (not isinstance(elements, list) or len(elements) > 1000):
+            raise ValueError("invalid accessibility table")
+        if kind == "ax.result" and data.get("app") != private_app:
+            raise ValueError("unapproved accessibility target")
+        return json.dumps(event)
+    if background and kind == "confirm.reply":
+        if data.get("approved") is not False:
+            raise ValueError("background confirmation approval disabled")
+        return json.dumps(event)
     if kind == "ax.elements" and private_app:
         # The shared client emits empty synthetic tables in private DryRun.
         # Drop them; real accessibility data is not authorized.
@@ -147,11 +167,12 @@ class PrivateFrames:
 
 
 class DesktopHub(Hub):
-    def __init__(self, cfg, token, *, launch_only=False, private_app=None):
+    def __init__(self, cfg, token, *, launch_only=False, private_app=None, background=False):
         super().__init__(cfg, session_token=token)
         self.used = False
         self.launch_only = launch_only
         self.private_app = private_app
+        self.background = background
 
     async def websocket(self, ws):
         if self.used or ws.request.path != "/v1/session":
@@ -160,10 +181,16 @@ class DesktopHub(Hub):
         self.used = True
         session = Session(self.cfg, ws)
         try:
-            await session.create(session_data(await asyncio.wait_for(ws.recv(), 10), private_app=self.private_app))
+            await session.create(
+                session_data(
+                    await asyncio.wait_for(ws.recv(), 10), private_app=self.private_app, background=self.background
+                )
+            )
             frames = PrivateFrames() if self.private_app else None
             async for msg in ws:
-                checked = checked_message(msg, launch_only=self.launch_only, private_app=self.private_app)
+                checked = checked_message(
+                    msg, launch_only=self.launch_only, private_app=self.private_app, background=self.background
+                )
                 for accepted in frames.accept(checked) if frames else (checked,):
                     await session.receive(accepted)
         except ConnectionClosed:
@@ -175,7 +202,7 @@ class DesktopHub(Hub):
             await session.close()
 
 
-async def run(port, token, spec, endpoint, *, launch_only=False, private_app=None):
+async def run(port, token, spec, endpoint, *, launch_only=False, private_app=None, background=False):
     logger = logging.getLogger("freefall.desktop.cloud")
     logger.setLevel(logging.WARNING)
     logger.propagate = False
@@ -184,7 +211,7 @@ async def run(port, token, spec, endpoint, *, launch_only=False, private_app=Non
         if resolve(spec).endpoint != endpoint:
             raise ValueError("approved endpoint changed")
         cfg = prepare(spec, directory)
-        hub = DesktopHub(cfg, token, launch_only=launch_only, private_app=private_app)
+        hub = DesktopHub(cfg, token, launch_only=launch_only, private_app=private_app, background=background)
         async with serve(
             hub.websocket,
             "127.0.0.1",
@@ -204,6 +231,7 @@ def main():
     parser.add_argument("--endpoint", required=True)
     parser.add_argument("--launch-only", action="store_true")
     parser.add_argument("--private-app")
+    parser.add_argument("--background", action="store_true")
     args = parser.parse_args()
     token = os.environ.pop("FREEFALL_DESKTOP_SESSION_TOKEN", "")
     if not 1 <= args.port <= 65535 or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
@@ -216,8 +244,18 @@ def main():
         or "\\" in args.private_app
     ):
         return 2
+    if args.background and not args.private_app:
+        return 2
     asyncio.run(
-        run(args.port, token, args.provider, args.endpoint, launch_only=args.launch_only, private_app=args.private_app)
+        run(
+            args.port,
+            token,
+            args.provider,
+            args.endpoint,
+            launch_only=args.launch_only,
+            private_app=args.private_app,
+            background=args.background,
+        )
     )
     return 0
 
