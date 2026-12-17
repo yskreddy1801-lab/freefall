@@ -12,22 +12,26 @@ pub mod speech;
 
 use freefall_client_core::backend::Backends;
 use freefall_client_core::privacy::TargetBinding;
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 
 use crate::winlist;
 
 /// Once per process, on the thread that runs the session: per-monitor DPI
-/// awareness (every coordinate is a physical pixel) and a COM apartment.
+/// awareness (every coordinate is a physical pixel) and a WinRT MTA.
+/// The CLI retains it for its session thread, with a process-wide MTA
+/// reference shared with the desktop workers to protect cached factories.
 pub fn init() -> Result<(), String> {
     // SAFETY: process-wide settings, called before any window or COM object.
     unsafe {
         // Fails when already set (by a manifest): fine either way.
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-        if hr.is_err() {
-            return Err(format!("COM: {}", windows::core::Error::from(hr)));
-        }
+        RoInitialize(RO_INIT_MULTITHREADED).map_err(|e| format!("WinRT: {e}"))?;
+    }
+    if let Err(error) = crate::desktop_runtime::retain_process_mta() {
+        // SAFETY: balance the successful initialization on this error path.
+        unsafe { RoUninitialize() };
+        return Err(error);
     }
     Ok(())
 }
