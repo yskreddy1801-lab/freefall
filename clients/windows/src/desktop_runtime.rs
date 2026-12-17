@@ -51,10 +51,10 @@ pub(crate) fn retain_process_mta() -> Result<(), String> {
         .clone()
 }
 
-struct Apartment;
+pub(crate) struct Apartment;
 
 impl Apartment {
-    fn enter() -> Result<Self, String> {
+    pub(crate) fn enter() -> Result<Self, String> {
         // SAFETY: initialize the Windows Runtime (and COM) on the worker,
         // before constructing any WGC, D3D or WIC object. Balanced in Drop.
         unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| format!("WinRT: {e}"))?;
