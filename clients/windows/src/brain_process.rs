@@ -181,6 +181,7 @@ impl BrainProcess {
         provider: &crate::desktop_provider::PreparedProvider,
         launch_only: bool,
         private_app: Option<&str>,
+        background: bool,
     ) -> io::Result<Self> {
         if !python.is_absolute() || !python.is_file() || port == 0 {
             return Err(io::Error::new(
@@ -207,6 +208,12 @@ impl BrainProcess {
         }
         if let Some(name) = private_app {
             command.arg("--private-app").arg(name);
+        }
+        if background {
+            if private_app.is_none() {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "private target required"));
+            }
+            command.arg("--background");
         }
         Ok(Self {
             child: command.spawn()?,
