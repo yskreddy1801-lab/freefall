@@ -425,7 +425,12 @@ def test_mcp_typed_action_requires_background_approval_and_exact_args(monkeypatc
     args = {"table": "t1", "n": 3, "action": "type", "text": 'sample "value"'}
     assert asyncio.run(session.call("element_action", **args)) == ["done"]
     assert calls[0][1] == "t1"
-    for invalid in ({**args, "n": True}, {**args, "action": "click"}, {**args, "provider": "other"}, {**args, "text": "\n"}):
+    for invalid in (
+        {**args, "n": True},
+        {**args, "action": "click"},
+        {**args, "provider": "other"},
+        {**args, "text": "\n"},
+    ):
         with pytest.raises(ValueError):
             asyncio.run(session.call("element_action", **invalid))
     session.mcp_paused = True

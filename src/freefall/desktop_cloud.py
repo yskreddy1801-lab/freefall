@@ -71,7 +71,11 @@ def session_data(raw, *, private_app=None, background=False, guide=False, drive=
         "target_app": private_app,
         "app_notes": False,
         "confirmations": True,
-        "capabilities": ["ax.query", "ax.elements"] if background or drive else ["draw.windows"] if windows_draw else [],
+        "capabilities": ["ax.query", "ax.elements"]
+        if background or drive
+        else ["draw.windows"]
+        if windows_draw
+        else [],
         "drive_consent": drive,
     }
 
