@@ -146,6 +146,9 @@ jobs:
         shell: pwsh
         run: |
           clients/windows/packaging/build-preview.ps1 -OutputDirectory "$env:RUNNER_TEMP/freefall-preview"
+          $python = (python -c "import sys; print(sys.executable)").Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $python) { throw "Python not available" }
+          clients/windows/packaging/test-preview-launcher.ps1 -PreviewDirectory "$env:RUNNER_TEMP/freefall-preview" -Python $python
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: runner.os == 'Windows'
         with:
