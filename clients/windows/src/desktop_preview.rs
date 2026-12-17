@@ -332,12 +332,16 @@ impl Preview {
             .collect()
     }
 
-    fn push_guide_mark(&mut self, mark: freefall_client_core::guide::Mark, now: Instant) {
-        self.guide_marks.retain(|(old, expires)| *expires > now && *old != mark);
-        if self.guide_marks.len() >= 8 {
-            self.guide_marks.remove(0);
+    fn push_guide_mark(
+        marks: &mut Vec<(freefall_client_core::guide::Mark, Instant)>,
+        mark: freefall_client_core::guide::Mark,
+        now: Instant,
+    ) {
+        marks.retain(|(old, expires)| *expires > now && *old != mark);
+        if marks.len() >= 8 {
+            marks.remove(0);
         }
-        self.guide_marks.push((mark, now + Duration::from_secs(5)));
+        marks.push((mark, now + Duration::from_secs(5)));
     }
 
     pub fn clear_guide(&mut self) {
@@ -443,7 +447,7 @@ impl Preview {
                         } else if let Ok(rect) =
                             serde_json::from_value::<freefall_client_core::guide::Mark>(observed["guide_mark"].clone())
                         {
-                            self.push_guide_mark(rect, Instant::now());
+                            Self::push_guide_mark(&mut self.guide_marks, rect, Instant::now());
                         }
                     }
                 }
@@ -576,7 +580,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod guide_mark_tests {
     use super::*;
@@ -591,13 +594,17 @@ mod guide_mark_tests {
         };
         let now = Instant::now();
         for x in 0..10 {
-            preview.push_guide_mark(Mark::Rect([x, 0, 10, 10]), now);
+            Preview::push_guide_mark(&mut preview.guide_marks, Mark::Rect([x, 0, 10, 10]), now);
         }
         assert_eq!(preview.guide_marks().len(), 8);
         assert_eq!(preview.guide_marks()[0], Mark::Rect([2, 0, 10, 10]));
-        preview.push_guide_mark(Mark::Rect([9, 0, 10, 10]), now);
+        Preview::push_guide_mark(&mut preview.guide_marks, Mark::Rect([9, 0, 10, 10]), now);
         assert_eq!(preview.guide_marks().len(), 8);
-        preview.push_guide_mark(Mark::Ellipse([0, 0, 10, 10]), now + Duration::from_secs(6));
+        Preview::push_guide_mark(
+            &mut preview.guide_marks,
+            Mark::Ellipse([0, 0, 10, 10]),
+            now + Duration::from_secs(6),
+        );
         assert_eq!(preview.guide_marks.len(), 1);
         preview.clear_guide();
         assert!(preview.guide_marks().is_empty());

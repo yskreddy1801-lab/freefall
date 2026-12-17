@@ -33,7 +33,13 @@ def resolve(spec: str) -> ProviderRoute:
     if not sep or not _MODEL.fullmatch(model) or ".." in model or "//" in model or model.endswith(("/", ":")):
         raise ValueError("invalid model identifier")
     entry = catalog[vendor]
-    return ProviderRoute(spec, vendor, entry["base_url"], entry["endpoint"], entry["credential_env"])
+    endpoint = entry["endpoint"]
+    if vendor == "gemini":
+        model = model.removeprefix("models/")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", model) or ".." in model:
+            raise ValueError("invalid Gemini model identifier")
+        endpoint = endpoint.replace("{model}", model)
+    return ProviderRoute(spec, vendor, entry["base_url"], endpoint, entry["credential_env"])
 
 
 class DesktopProviderConfig(Config):
@@ -55,7 +61,7 @@ class DesktopProviderConfig(Config):
             log_sessions=False,
             data_dir=directory,
             runs_dir=directory,
-            key_envs={route.vendor: [route.credential_env]},
+            key_envs={route.vendor: [route.credential_env] if route.credential_env else []},
             base_urls={route.vendor: route.base_url},
             dry_run=True,
         )
@@ -70,11 +76,13 @@ class DesktopProviderConfig(Config):
     def api_key(self, vendor: str) -> str | None:
         if vendor != self._route.vendor:
             return None
-        return self._credential
+        return self._credential or None
 
 
 def prepare(spec: str, directory: str) -> DesktopProviderConfig:
     route = resolve(spec)
+    if not route.credential_env:
+        return DesktopProviderConfig(route, "", directory)
     key = os.environ.get(route.credential_env, "")
     if not key or len(key) > 4096 or any(not 33 <= ord(c) <= 126 for c in key):
         raise ValueError("invalid or missing selected provider credential")

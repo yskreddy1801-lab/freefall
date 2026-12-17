@@ -310,3 +310,43 @@ def test_read_only_vision_sends_actual_jpeg_and_never_commands(monkeypatch, tmp_
     with pytest.raises(ProviderError, match="screen frame"):
         asyncio.run(read_only_answer(provider, None, "What is visible?", 300))
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "vendor,events,header",
+    [
+        ("anthropic", [
+            {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hello"}},
+            {"type": "message_stop"},
+        ], "x-api-key"),
+        ("gemini", [
+            {"candidates": [{"content": {"parts": [{"text": "hello"}]}, "finishReason": "STOP"}]},
+        ], "x-goog-api-key"),
+        ("ollama", [{"choices": [{"delta": {"content": "hello"}}]}, "[DONE]"], None),
+    ],
+)
+def test_new_vision_routes_use_correct_payload_and_credentials(monkeypatch, tmp_path, vendor, events, header):
+    if vendor != "ollama":
+        monkeypatch.setenv(vendor.upper() + "_API_KEY", "test-only-credential")
+    cfg = prepare(vendor + ":test-model", str(tmp_path))
+
+    def handler(request):
+        assert str(request.url) == cfg._route.endpoint
+        payload = json.loads(request.content)
+        assert "c3ludGhldGlj" in json.dumps(payload)
+        if header:
+            assert request.headers[header] == "test-only-credential"
+        assert "authorization" not in request.headers
+        return httpx.Response(
+            200,
+            text="".join("data: " + (event if isinstance(event, str) else json.dumps(event)) + "\n\n" for event in events),
+        )
+
+    provider = DesktopCloudProvider(cfg.provider, cfg, transport=httpx.MockTransport(handler))
+
+    async def collect():
+        return [token async for token in provider.stream(
+            [Message("user", "test")], images=[Frame(b"synthetic", 1, 1, 0)]
+        )]
+
+    assert asyncio.run(collect()) == ["hello"]

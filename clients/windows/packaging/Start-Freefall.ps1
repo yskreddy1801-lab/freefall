@@ -17,9 +17,9 @@ if ($Cloud) {
     if ($Provider -cnotmatch '\Aopenai-realtime:[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z' -or $Provider.Contains("..")) {
       throw "Use openai-realtime:MODEL with a bare model name."
     }
-  } elseif ($Provider -cnotmatch '\A(?:openai|openrouter):[A-Za-z0-9][A-Za-z0-9._/:-]{0,127}\z' -or
+  } elseif ($Provider -cnotmatch '\A(?:openai|openrouter|anthropic|gemini|ollama):[A-Za-z0-9][A-Za-z0-9._/:-]{0,127}\z' -or
       $Provider.Contains("..") -or $Provider.Contains("//") -or $Provider.EndsWith("/") -or $Provider.EndsWith(":")) {
-    throw "Use an approved openai:MODEL or openrouter:MODEL selection."
+    throw "Use openai, openrouter, anthropic, gemini or ollama with a model identifier."
   }
 } elseif ($Provider) {
   throw "Offline modes do not accept a provider."
@@ -57,7 +57,7 @@ if ($PlanOnly) {
   return
 }
 if ($Cloud) {
-  Write-Host "Cloud mode selected. Configure the named Generic Credential in Windows Credential Manager first."
+  if ($Provider -notlike "ollama:*") { Write-Host "Configure the selected provider Generic Credential in Windows Credential Manager first." }
   Write-Host "The native window requires separate consent before capture or audio transmission."
 }
 & $Exe @LaunchArgs

@@ -391,7 +391,7 @@ mod app {
                 child(
                     hwnd,
                     w!("STATIC"),
-                    w!("Provider: openai:MODEL / openrouter:MODEL / openai-realtime:MODEL"),
+                    w!("Provider: openai / openrouter / anthropic / gemini / ollama / openai-realtime : MODEL"),
                     203,
                     0,
                     [24, 213, 650, 24],
@@ -408,7 +408,7 @@ mod app {
                     hwnd,
                     w!("STATIC"),
                     w!(
-                        "Add a Generic Credential: Freefall/desktop/provider/openai or Freefall/desktop/provider/openrouter. Never paste an API key here."
+                        "Use Generic Credential Freefall/desktop/provider/VENDOR (Ollama needs no key). Never paste an API key here."
                     ),
                     204,
                     0,

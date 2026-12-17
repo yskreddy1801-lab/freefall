@@ -225,7 +225,6 @@ impl Drop for GuideOverlay {
     }
 }
 
-
 /// Multiple independent shapes, each owned by the UI thread. A failure
 /// removes all marks rather than leaving a stale partial drawing on screen.
 #[derive(Default)]
