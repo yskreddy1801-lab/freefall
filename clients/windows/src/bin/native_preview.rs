@@ -71,6 +71,7 @@ fn main() {
 mod app {
     use std::cell::RefCell;
     use std::path::PathBuf;
+    use std::time::{Duration, Instant};
 
     use freefall_windows::audio::AudioConsent;
     use freefall_windows::audio_preview::{Phase as SpeechPhase, Preview as SpeechPreview};
@@ -83,14 +84,17 @@ mod app {
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
-    use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        EnableWindow, GetAsyncKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+        VK_CONTROL, VK_MENU, VK_SPACE,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         BN_CLICKED, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CBS_DROPDOWNLIST, CreateWindowExW, DefWindowProcW,
         DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, ES_MULTILINE, ES_READONLY, GetDlgItem, GetMessageW,
         GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW, IDYES, IsDialogMessageW, KillTimer, LoadCursorW,
         MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
         SendMessageW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE,
-        WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU,
+        WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU,
         WS_TABSTOP, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
@@ -108,6 +112,9 @@ mod app {
     const TRANSCRIBE_SPEECH: i32 = 111;
     const DISCARD_SPEECH: i32 = 112;
     const CLEAR_GUIDE: i32 = 113;
+    const HUD_TOGGLE: i32 = 114;
+    const ARM_PTT: i32 = 115;
+    const HOTKEY_ID: i32 = 900;
 
     #[derive(Default)]
     struct Ui {
@@ -125,10 +132,14 @@ mod app {
         guide: bool,
         drive: bool,
         apps: Vec<PrivateApp>,
+        hud: bool,
+        ptt_until: Option<Instant>,
+        ptt_holding: bool,
     }
 
     thread_local! {
         static GUIDE_OVERLAY: RefCell<freefall_windows::win::guide_overlay::GuideOverlay> = RefCell::new(Default::default());
+        static HUD: RefCell<freefall_windows::win::companion_hud::CompanionHud> = RefCell::new(Default::default());
         static UI: RefCell<Ui> = RefCell::new(Ui::default());
     }
 
@@ -177,7 +188,8 @@ mod app {
                 && p.phase == Phase::Ready
                 && !p.busy
                 && !ui.voice.is_busy()
-                && !ui.speech.is_busy();
+                && !ui.speech.is_busy()
+                && ui.ptt_until.is_none();
             (
                 !ui.closing && !ui.prompting && !p.is_open() && !ui.voice.is_busy() && !ui.speech.is_busy(),
                 !ui.closing && matches!(p.phase, Phase::Starting | Phase::Ready),
@@ -188,6 +200,7 @@ mod app {
                     && !p.busy
                     && !ui.voice.is_busy()
                     && !ui.speech.is_busy()
+                    && ui.ptt_until.is_none()
                     && approved_text(AudioConsent::Approved, &p.reply).is_ok(),
                 ui.voice.is_busy(),
                 speech_ready && ui.offline_python.is_some(),
@@ -215,6 +228,28 @@ mod app {
         enable(hwnd, DISCARD_SPEECH, discard);
         set_text(hwnd, STATUS, &status);
         set_text(hwnd, REPLY, &reply);
+        let (hud, enabled, armed, arm_allowed) = UI.with_borrow(|ui| {
+            let status = if !ui.hud || ui.closing || !ui.preview.is_open() {
+                None
+            } else if ui.speech.phase == SpeechPhase::Recording {
+                Some("Freefall | Listening locally")
+            } else if ui.voice.is_busy() {
+                Some("Freefall | Speaking")
+            } else if ui.preview.phase == Phase::Ready && ui.preview.busy {
+                Some("Freefall | Working")
+            } else if ui.ptt_until.is_some() {
+                Some("Freefall | Hold Ctrl+Alt+Space")
+            } else {
+                Some("Freefall | Session active")
+            };
+            (status, ui.hud, ui.ptt_until.is_some(), ptt_available(ui))
+        });
+        set_text(hwnd, HUD_TOGGLE, if enabled { "Hide companion" } else { "Show companion" });
+        set_text(hwnd, ARM_PTT, if armed { "Disarm push-to-talk" } else { "Arm Ctrl+Alt+Space" });
+        enable(hwnd, ARM_PTT, armed || arm_allowed);
+        if HUD.with_borrow_mut(|hud_window| hud_window.update(hud)).is_err() {
+            UI.with_borrow_mut(|ui| ui.hud = false);
+        }
         let mark = UI.with_borrow(|ui| ui.preview.guide_rect());
         enable(hwnd, CLEAR_GUIDE, mark.is_some());
         if GUIDE_OVERLAY.with_borrow_mut(|overlay| overlay.update(mark)).is_err() {
@@ -240,10 +275,107 @@ mod app {
         })
     }
 
+    fn ptt_available(ui: &Ui) -> bool {
+        !ui.closing && !ui.prompting && ui.preview.phase == Phase::Ready && !ui.preview.busy
+            && !ui.voice.is_busy() && !ui.speech.is_busy() && ui.offline_python.is_some()
+    }
+
+    fn chord_down() -> bool {
+        // SAFETY: inspect only the three keys in the user-approved shortcut.
+        unsafe {
+            [VK_CONTROL, VK_MENU, VK_SPACE].into_iter().all(|key| GetAsyncKeyState(i32::from(key.0)) < 0)
+        }
+    }
+
+    fn disarm_ptt(hwnd: HWND, discard: bool) {
+        let registered = UI.with_borrow_mut(|ui| {
+            let registered = ui.ptt_until.take().is_some();
+            if registered && ui.ptt_holding {
+                if discard {
+                    ui.speech.stop();
+                } else {
+                    ui.speech.end_hold();
+                }
+            }
+            ui.ptt_holding = false;
+            registered
+        });
+        if registered {
+            // SAFETY: registration belongs to this window.
+            let _ = unsafe { UnregisterHotKey(Some(hwnd), HOTKEY_ID) };
+        }
+    }
+
+    fn arm_ptt(hwnd: HWND) -> Result<(), String> {
+        if UI.with_borrow(|ui| ui.ptt_until.is_some()) {
+            disarm_ptt(hwnd, true);
+            return Ok(());
+        }
+        if !UI.with_borrow(ptt_available) {
+            return Err("push-to-talk requires an idle approved session".into());
+        }
+        UI.with_borrow_mut(|ui| ui.prompting = true);
+        render(hwnd);
+        // SAFETY: explicit default-No consent for one local recording.
+        let approved = unsafe {
+            MessageBoxW(
+                Some(hwnd),
+                w!("Arm one local recording for the next 60 seconds? Hold Ctrl+Alt+Space, then release (maximum 15 seconds). Audio stays local; transcription and Send require separate approval. Disarm, Stop or Close cancels."),
+                w!("Freefall global push-to-talk consent"),
+                MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
+            ) == IDYES
+        };
+        UI.with_borrow_mut(|ui| ui.prompting = false);
+        if !approved || !UI.with_borrow(ptt_available) {
+            return Ok(());
+        }
+        // SAFETY: system-managed shortcut, no keyboard hook or arbitrary key logging.
+        unsafe {
+            RegisterHotKey(Some(hwnd), HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, u32::from(VK_SPACE.0))
+        }.map_err(|_| "Ctrl+Alt+Space is unavailable")?;
+        UI.with_borrow_mut(|ui| {
+            ui.ptt_until = Some(Instant::now() + Duration::from_secs(60));
+            ui.preview.status = "Armed for one local recording. Hold Ctrl+Alt+Space.".into();
+        });
+        Ok(())
+    }
+
+    fn ptt_pressed(hwnd: HWND) {
+        if !chord_down() {
+            return;
+        }
+        let result = UI.with_borrow_mut(|ui| {
+            if ui.ptt_holding || !ui.ptt_until.is_some_and(|until| Instant::now() < until) || !ptt_available(ui) {
+                return Ok(());
+            }
+            ui.speech.begin_hold(AudioConsent::Approved)?;
+            ui.ptt_holding = true;
+            Ok::<(), String>(())
+        });
+        if let Err(error) = result {
+            disarm_ptt(hwnd, true);
+            UI.with_borrow_mut(|ui| ui.preview.status = error);
+        }
+    }
+
+    fn ptt_tick(hwnd: HWND) {
+        let (cancel, finish) = UI.with_borrow(|ui| {
+            let Some(until) = ui.ptt_until else { return (false, false); };
+            (
+                ui.closing || ui.preview.phase != Phase::Ready || (!ui.ptt_holding && Instant::now() >= until),
+                ui.ptt_holding && (!chord_down() || !ui.speech.is_busy()),
+            )
+        });
+        if cancel || finish {
+            disarm_ptt(hwnd, cancel);
+        }
+    }
+
     fn speak_response(hwnd: HWND) -> Result<(), String> {
         let snapshot = UI.with_borrow_mut(|ui| {
             if ui.closing
                 || ui.prompting
+                || ui.ptt_until.is_some()
                 || ui.voice.is_busy()
                 || ui.speech.is_busy()
                 || ui.preview.phase != Phase::Ready
@@ -285,6 +417,7 @@ mod app {
         let python = UI.with_borrow_mut(|ui| {
             if ui.closing
                 || ui.prompting
+                || ui.ptt_until.is_some()
                 || ui.preview.phase != Phase::Ready
                 || ui.preview.busy
                 || ui.voice.is_busy()
@@ -504,6 +637,7 @@ mod app {
                 })
             }
             STOP => {
+                disarm_ptt(hwnd, true);
                 UI.with_borrow_mut(|ui| {
                     ui.voice.stop();
                     ui.speech.stop();
@@ -522,13 +656,19 @@ mod app {
                 UI.with_borrow_mut(|ui| ui.preview.clear_guide());
                 Ok(())
             }
+            HUD_TOGGLE => {
+                UI.with_borrow_mut(|ui| ui.hud = !ui.hud);
+                Ok(())
+            }
+            ARM_PTT => arm_ptt(hwnd),
             DISCARD_SPEECH => {
+                disarm_ptt(hwnd, true);
                 UI.with_borrow_mut(|ui| ui.speech.stop());
                 Ok(())
             }
             SEND => request(hwnd).and_then(|text| {
                 UI.with_borrow_mut(|ui| {
-                    if ui.closing || ui.prompting || ui.voice.is_busy() || ui.speech.is_busy() {
+                    if ui.closing || ui.prompting || ui.ptt_until.is_some() || ui.voice.is_busy() || ui.speech.is_busy() {
                         return Err("request unavailable during consent or narration".into());
                     }
                     ui.preview.submit(text)
@@ -548,6 +688,11 @@ mod app {
         match msg {
             WM_COMMAND if ((wparam.0 >> 16) & 0xffff) as u32 == BN_CLICKED => {
                 command(hwnd, (wparam.0 & 0xffff) as i32);
+                LRESULT(0)
+            }
+            WM_HOTKEY if wparam.0 == HOTKEY_ID as usize => {
+                ptt_pressed(hwnd);
+                render(hwnd);
                 LRESULT(0)
             }
             WM_TIMER => {
@@ -586,6 +731,7 @@ mod app {
                         && !ui.speech.is_busy();
                     (close, draft)
                 });
+                ptt_tick(hwnd);
                 if let Some(text) = draft {
                     set_text(hwnd, REQUEST, &text);
                 }
@@ -598,6 +744,7 @@ mod app {
                 LRESULT(0)
             }
             WM_CLOSE => {
+                disarm_ptt(hwnd, true);
                 let close = UI.with_borrow_mut(|ui| {
                     ui.closing = true;
                     ui.voice.stop();
@@ -614,6 +761,8 @@ mod app {
                 LRESULT(0)
             }
             WM_DESTROY => {
+                disarm_ptt(hwnd, true);
+                let _ = HUD.with_borrow_mut(|hud| hud.update(None));
                 let _ = GUIDE_OVERLAY.with_borrow_mut(|overlay| overlay.update(None));
                 UI.with_borrow_mut(|ui| {
                     ui.voice.stop();
@@ -724,7 +873,7 @@ mod app {
                 120,
                 120,
                 640,
-                475,
+                520,
                 None,
                 None,
                 Some(instance.into()),
@@ -882,6 +1031,14 @@ mod app {
                     [370, 330, 200, 28],
                 )?;
             }
+            child(
+                hwnd, w!("BUTTON"), w!("Show companion"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                HUD_TOGGLE, [16, 402, 170, 28],
+            )?;
+            child(
+                hwnd, w!("BUTTON"), w!("Arm Ctrl+Alt+Space"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                ARM_PTT, [198, 402, 220, 28],
+            )?;
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 150, None) == 0 {
                 let error = windows::core::Error::from_thread();

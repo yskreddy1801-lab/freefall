@@ -4,6 +4,7 @@
 pub mod audio;
 pub mod ax;
 pub mod capture;
+pub mod companion_hud;
 pub mod guide_overlay;
 pub mod input;
 pub mod jpeg;
