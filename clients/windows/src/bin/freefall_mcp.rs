@@ -9,7 +9,11 @@ fn tools() -> Value {
         {"name":"saiva_task_status","description":"Inspect one task","inputSchema":{"type":"object","properties":{"id":{"type":"integer","minimum":1}},"required":["id"],"additionalProperties":false}},
         {"name":"saiva_run_task","description":"Submit a question or task in the approved private session; actions require Background MCP mode","inputSchema":{"type":"object","properties":{"text":{"type":"string","maxLength":2048}},"required":["text"],"additionalProperties":false}},
         {"name":"saiva_stop","description":"Cancel the current task","inputSchema":{"type":"object","additionalProperties":false}},
-        {"name":"saiva_session_status","description":"Read approved session mode and task state","inputSchema":{"type":"object","additionalProperties":false}}
+        {"name":"saiva_session_status","description":"Read approved session mode and task state","inputSchema":{"type":"object","additionalProperties":false}},
+        {"name":"saiva_pause","description":"Cancel current task and pause MCP actions","inputSchema":{"type":"object","additionalProperties":false}},
+        {"name":"saiva_resume","description":"Re-enable MCP task submission without replay","inputSchema":{"type":"object","additionalProperties":false}},
+        {"name":"saiva_list_elements","description":"List visible accessibility elements and table ID in approved Background mode","inputSchema":{"type":"object","additionalProperties":false}},
+        {"name":"saiva_element_action","description":"Press, focus or type into one element of the observed table in approved Background mode; native safety confirmation applies","inputSchema":{"type":"object","properties":{"table":{"type":"string","maxLength":64},"n":{"type":"integer","minimum":1,"maximum":999999},"action":{"enum":["press","focus","type"]},"text":{"type":"string","maxLength":2000}},"required":["table","n","action"],"additionalProperties":false}}
     ]})
 }
 
@@ -21,6 +25,22 @@ fn operation(params: &Value) -> Result<Value, &'static str> {
         Some("saiva_tasks") if args.is_empty() => Ok(json!({"op":"tasks"})),
         Some("saiva_session_status") if args.is_empty() => Ok(json!({"op":"session_status"})),
         Some("saiva_stop") if args.is_empty() => Ok(json!({"op":"stop"})),
+        Some("saiva_pause") if args.is_empty() => Ok(json!({"op":"pause"})),
+        Some("saiva_resume") if args.is_empty() => Ok(json!({"op":"resume"})),
+        Some("saiva_list_elements") if args.is_empty() => Ok(json!({"op":"list_elements"})),
+        Some("saiva_element_action") => {
+            let table = args.get("table").and_then(Value::as_str).filter(|t| !t.is_empty() && t.chars().count() <= 64 && !t.chars().any(char::is_control)).ok_or("invalid table")?;
+            let n = args.get("n").and_then(Value::as_u64).filter(|n| (1..=999999).contains(n)).ok_or("invalid element id")?;
+            let action = args.get("action").and_then(Value::as_str).ok_or("invalid action")?;
+            match action {
+                "press" | "focus" if args.len() == 3 => Ok(json!({"op":"element_action","table":table,"n":n,"action":action})),
+                "type" if args.len() == 4 => {
+                    let value = args.get("text").and_then(Value::as_str).filter(|t| !t.is_empty() && t.chars().count() <= 2000 && !t.chars().any(char::is_control)).ok_or("invalid typed text")?;
+                    Ok(json!({"op":"element_action","table":table,"n":n,"action":action,"text":value}))
+                }
+                _ => Err("invalid action arguments"),
+            }
+        }
         Some("saiva_task_status")
             if args.len() == 1 && args.get("id").and_then(Value::as_u64).is_some_and(|id| id > 0) =>
         {
@@ -103,8 +123,9 @@ fn forward(path: &std::path::Path, mut request: Value) -> Result<Value, String> 
     let timeout = Duration::from_secs(10);
     let mut stream = TcpStream::connect_timeout(&address, timeout).map_err(|_| "session unavailable")?;
     freefall_windows::owned_brain::owns_connection(&stream, pid)?;
+    let read_timeout = if request["op"] == "element_action" { Duration::from_secs(110) } else { timeout };
     stream
-        .set_read_timeout(Some(timeout))
+        .set_read_timeout(Some(read_timeout))
         .map_err(|_| "session unavailable")?;
     stream
         .set_write_timeout(Some(timeout))
@@ -178,6 +199,19 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_actions_require_exact_arguments() {
+        let valid = json!({"name":"saiva_element_action","arguments":{"table":"t1","n":3,"action":"press"}});
+        assert_eq!(operation(&valid).unwrap(), json!({"op":"element_action","table":"t1","n":3,"action":"press"}));
+        for invalid in [
+            json!({"name":"saiva_element_action","arguments":{"table":"t1","n":3,"action":"click"}}),
+            json!({"name":"saiva_element_action","arguments":{"table":"t1","n":3,"action":"press","text":"extra"}}),
+            json!({"name":"saiva_element_action","arguments":{"table":"t1","n":3,"action":"type","text":"line\nbreak"}}),
+        ] {
+            assert!(operation(&invalid).is_err());
+        }
+    }
 
     #[test]
     fn only_read_only_operations_and_explicit_requests() {

@@ -19,6 +19,7 @@ from contextlib import aclosing
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
+from .commands import quote
 from .desktop_provider import prepare, resolve
 from .providers import Message, ProviderError
 from .server import Hub, _start_windows_control, socket_path
@@ -219,7 +220,39 @@ class DesktopSession(Session):
                 "label": self.status,
                 "task_id": self.current,
                 "actions": self.mode == "background",
+                "mcp_paused": getattr(self, "mcp_paused", False),
             }
+        if op == "pause" and not args:
+            self.mcp_paused = True
+            await self.stop()
+            return {"paused": True}
+        if op == "resume" and not args:
+            if self.stopping:
+                raise ValueError("wait for cancellation")
+            self.mcp_paused = False
+            if not self.turn_busy():
+                await self.label("Listening")
+            return {"paused": False}
+        if op == "list_elements" and not args and self.mode == "background":
+            frame = self.ring.newest()
+            table = self.elements.for_frame(frame.width, frame.height) if frame else None
+            if table is None:
+                raise ValueError("no approved element table")
+            # The native client already filters sensitive fields; additionally
+            # omit values and dialog content from the MCP element listing.
+            keys = {"role", "title", "label", "placeholder", "x", "y", "w", "h", "enabled"}
+            return {
+                "table": table.table,
+                "frame_seq": table.frame_seq,
+                "elements": [
+                    {"n": n, **{key: value for key, value in el.items() if key in keys}}
+                    for n, el in table.elements.items()
+                ],
+            }
+        if op == "element_action" and self.mode == "background":
+            if getattr(self, "mcp_paused", False):
+                raise ValueError("MCP paused")
+            return await self.mcp_element_action(args)
         if op in ("observe", "tasks", "stop") and not args:
             return await super().call(op)
         if op == "task_status" and set(args) == {"id"} and type(args["id"]) is int and args["id"] > 0:
@@ -230,8 +263,49 @@ class DesktopSession(Session):
             and isinstance(args["text"], str)
             and 0 < len(args["text"].strip()) <= 2048
         ):
+            if getattr(self, "mcp_paused", False):
+                raise ValueError("MCP paused")
             return await super().call(op, **args)
         raise ValueError("operation not allowed in private MCP")
+
+    async def mcp_element_action(self, args):
+        table_id, n, action = (args.get(key) for key in ("table", "n", "action"))
+        if (
+            not isinstance(table_id, str)
+            or not 1 <= len(table_id) <= 64
+            or not table_id.isprintable()
+            or type(n) is not int
+            or not 1 <= n <= 999999
+            or action not in ("press", "focus", "type")
+        ):
+            raise ValueError("invalid element action")
+        expected = {"table", "n", "action", "text"} if action == "type" else {"table", "n", "action"}
+        if set(args) != expected:
+            raise ValueError("invalid element action arguments")
+        line = f"{action} #{n}"
+        if action == "type":
+            value = args["text"]
+            if not isinstance(value, str) or not 0 < len(value) <= 2000 or not value.isprintable():
+                raise ValueError("invalid typed text")
+            line += " " + quote(value)
+        self.idle()
+
+        async def execute():
+            async with asyncio.timeout(95):
+                await self.fresh()
+                # Resolve only the same table the caller observed; the native
+                # client revalidates the element and applies its action gate.
+                return await self.brain().raw([line], expected_table=table_id)
+
+        self.job = asyncio.create_task(execute())
+        try:
+            return await self.job
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
+            raise ValueError("element action interrupted") from None
+        finally:
+            await self.label("Listening")
 
     async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
         if self.mode == "dry-run":

@@ -38,7 +38,7 @@ and uninstall. MSI is unsigned; CI success does not replace user acceptance.
 
 Remaining limits: foreground loss cancels Live; real cloud providers require
 credentials and separately approved test data. Guide renders bounded rectangles, ellipses, arrows, lines, text cards and numbered steps. Advanced ink strokes, styling, retained drawing IDs and animation parity remain unimplemented. The status HUD is not the complete macOS animated
-companion. Native MCP supports private read-only attachment and separately approved Background tasks; raw MCP actions remain disabled. Installer signing and physical acceptance remain release gates.
+companion. Native MCP supports private read-only attachment and separately approved Background tasks; unrestricted raw MCP command injection remains disabled; typed UIA actions are supported. Installer signing and physical acceptance remain release gates.
 
 
 ### Private MCP mode
@@ -75,3 +75,6 @@ Request numbered steps and a short text label on an approved display; check that
 
 ### Guide companion movement and Live task handoff
 Opt in to the companion during Guide. Verify the companion eases toward a rendered Guide target without moving the OS cursor, capturing itself, or activating another window. In approved private Background mode, enter an available OpenAI Realtime model, start Live voice, approve microphone/speaker and speak a request. Verify Use spoken request is enabled only for a final user transcript; selecting it stops the Live session and stages the request for review, never sending it. Send after cleanup and verify target scope and confirmations. This is a reviewed voice-task handoff, not autonomous Realtime function-tool execution.
+
+### MCP direct actions
+In separately approved Private actions + local MCP mode, list accessibility elements with `saiva_list_elements`, then use `saiva_element_action` with the returned table ID, element number and press/focus/type. The native action policy and sensitive-action confirmation still apply. Verify stale table IDs, read-only mode, malformed arguments and off-target controls are denied. `saiva_pause` cancels current work and blocks new MCP task submissions; `saiva_resume` permits new submissions without replay. Manual native requests are unaffected by the MCP pause flag.

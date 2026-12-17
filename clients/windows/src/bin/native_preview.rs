@@ -757,7 +757,7 @@ mod app {
                                 Some(hwnd),
                                 if background {
                                     w!(
-                                        "Allow the approved local MCP client to submit tasks that may operate this selected application's supported accessibility controls, read its screenshots and cancel tasks? The client may retain or forward data. Existing action safety checks apply. No mode or provider changes. Stop session revokes access."
+                                        "Allow the approved local MCP client to submit tasks or directly press, focus or type into listed accessibility controls of this selected application, read its screenshots and cancel tasks? The client may retain or forward data. Existing action safety checks apply. No mode or provider changes. Stop session revokes access."
                                     )
                                 } else {
                                     w!(

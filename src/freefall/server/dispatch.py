@@ -435,11 +435,13 @@ class SessionBrain(Brain):
         await self.report_updates()
         return result
 
-    async def raw(self, lines):
+    async def raw(self, lines, *, expected_table=None):
         frame = self.ring.newest()
         if not frame or not lines:
             raise ValueError("need a frame and at least one command")
         table = self.elements.for_frame(frame.width, frame.height) if self.elements else None
+        if expected_table is not None and (table is None or table.table != expected_table):
+            raise ValueError("stale element table; list elements again")
         commands = [
             parse_line(line, width=frame.width, height=frame.height, elements=table, platform=self.cfg.platform)
             for line in lines

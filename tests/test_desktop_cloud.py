@@ -394,3 +394,45 @@ def test_mcp_task_policy_respects_explicit_session_approval(monkeypatch):
     session.mcp_enabled = False
     with pytest.raises(ValueError):
         asyncio.run(session.call("run_task", text="test"))
+
+
+def test_mcp_typed_action_requires_background_approval_and_exact_args(monkeypatch):
+    from types import SimpleNamespace
+
+    session = object.__new__(DesktopSession)
+    session.local = False
+    session.target_app = "fixture.exe"
+    session.capture_mode = "app"
+    session.mode = "background"
+    session.mcp_enabled = True
+    session.mcp_paused = False
+    calls = []
+
+    async def raw(lines, *, expected_table):
+        calls.append((lines, expected_table))
+        return ["done"]
+
+    async def fresh():
+        pass
+
+    async def label(_status):
+        pass
+
+    session.idle = lambda: None
+    session.fresh = fresh
+    session.label = label
+    session.brain = lambda: SimpleNamespace(raw=raw)
+    args = {"table": "t1", "n": 3, "action": "type", "text": 'sample "value"'}
+    assert asyncio.run(session.call("element_action", **args)) == ["done"]
+    assert calls[0][1] == "t1"
+    for invalid in ({**args, "n": True}, {**args, "action": "click"}, {**args, "provider": "other"}, {**args, "text": "\n"}):
+        with pytest.raises(ValueError):
+            asyncio.run(session.call("element_action", **invalid))
+    session.mcp_paused = True
+    with pytest.raises(ValueError):
+        asyncio.run(session.call("element_action", **args))
+    session.mcp_paused = False
+    session.mode = "dry-run"
+    with pytest.raises(ValueError):
+        asyncio.run(session.call("element_action", **args))
+    assert len(calls) == 1
