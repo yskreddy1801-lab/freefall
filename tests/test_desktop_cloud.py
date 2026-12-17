@@ -235,6 +235,9 @@ def test_guide_session_is_read_only_and_requires_explicit_launch():
     }
     raw = json.dumps({"type": "session.create", "data": data})
     assert session_data(raw, guide=True)["mode"] == "guide"
+    assert session_data(raw, guide=True)["capabilities"] == []
+    data["capabilities"] = ["draw.windows", "draw", "tools"]
+    raw = json.dumps({"type": "session.create", "data": data})
     assert session_data(raw, guide=True)["capabilities"] == ["draw.windows"]
     with pytest.raises(ValueError):
         session_data(raw)

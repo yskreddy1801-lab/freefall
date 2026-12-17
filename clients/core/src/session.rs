@@ -197,6 +197,9 @@ impl<T: Transport> Client<T> {
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
         }
+        if self.guide_marks && self.cfg.mode == Mode::Guide {
+            capabilities.push("draw.windows".into());
+        }
         let create = SessionCreate {
             client: self.cfg.client_name.clone(),
             displays: self.b.capture.displays(),

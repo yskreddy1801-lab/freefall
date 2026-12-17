@@ -58,7 +58,9 @@ def session_data(raw, *, private_app=None, background=False, guide=False, drive=
     displays = data.get("displays")
     if not isinstance(displays, list) or len(displays) != 1 or displays[0].get("id") != 1:
         raise ValueError("desktop cloud requires display 1")
-    # No extra capabilities, notes or live provider selection.
+    # Only the approved Guide renderer capability may be negotiated.
+    capabilities = data.get("capabilities", [])
+    windows_draw = guide and isinstance(capabilities, list) and "draw.windows" in capabilities
     return {
         "mode": mode,
         "modes": modes,
@@ -68,7 +70,7 @@ def session_data(raw, *, private_app=None, background=False, guide=False, drive=
         "target_app": private_app,
         "app_notes": False,
         "confirmations": True,
-        "capabilities": ["ax.query", "ax.elements"] if background or drive else ["draw.windows"] if guide else [],
+        "capabilities": ["ax.query", "ax.elements"] if background or drive else ["draw.windows"] if windows_draw else [],
         "drive_consent": drive,
     }
 

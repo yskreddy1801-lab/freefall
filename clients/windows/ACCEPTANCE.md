@@ -72,3 +72,6 @@ The Windows CI smoke test records 20 distinct simulated UI request/response roun
 
 ### Expanded Guide
 Request numbered steps and a short text label on an approved display; check that text is attributed to SaiVa AI Guide, never clickable, stays within screen bounds and expires. Verify clear and stop remove all drawings. Unsupported styling options and secret-soliciting annotation content must be refused.
+
+### Guide companion movement and Live task handoff
+Opt in to the companion during Guide. Verify the companion eases toward a rendered Guide target without moving the OS cursor, capturing itself, or activating another window. In approved private Background mode, enter an available OpenAI Realtime model, start Live voice, approve microphone/speaker and speak a request. Verify Use spoken request is enabled only for a final user transcript; selecting it stops the Live session and stages the request for review, never sending it. Send after cleanup and verify target scope and confirmations. This is a reviewed voice-task handoff, not autonomous Realtime function-tool execution.

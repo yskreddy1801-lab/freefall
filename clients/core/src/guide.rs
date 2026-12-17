@@ -14,6 +14,20 @@ pub enum Mark {
     Label { rect: [i32; 4], text: String },
 }
 
+impl Mark {
+    /// A visual destination for the companion, never an input coordinate.
+    pub fn anchor(&self) -> Option<[i32; 2]> {
+        match self {
+            Self::Clear => None,
+            Self::Rect([x, y, w, h]) | Self::Ellipse([x, y, w, h]) => {
+                Some([x.saturating_add(w / 2), y.saturating_add(h / 2)])
+            }
+            Self::Arrow([_, _, x, y]) | Self::Line([_, _, x, y]) => Some([*x, *y]),
+            Self::Label { rect: [x, y, _, _], .. } => Some([*x, *y]),
+        }
+    }
+}
+
 pub fn mark(line: &str, mapping: Option<Mapping>) -> Result<Option<Mark>, String> {
     let mut words = line.split_whitespace();
     let verb = words.next().unwrap_or_default();

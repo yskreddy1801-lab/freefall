@@ -15,7 +15,7 @@ const UI_LEASE: Duration = Duration::from_millis(750);
 struct Lease {
     stop: AtomicBool,
     last_poll: Mutex<Instant>,
-    transcript: Mutex<(String, String)>,
+    transcript: Mutex<(String, String, bool)>,
 }
 
 impl Lease {
@@ -24,7 +24,7 @@ impl Lease {
         Self {
             stop: AtomicBool::new(false),
             last_poll: Mutex::new(Instant::now()),
-            transcript: Mutex::new((String::new(), String::new())),
+            transcript: Mutex::new((String::new(), String::new(), false)),
         }
     }
 
@@ -57,6 +57,7 @@ pub struct LiveWindow {
     job: Option<Job>,
     pub status: String,
     pub transcript: String,
+    spoken_request: Option<String>,
 }
 
 impl Default for LiveWindow {
@@ -65,6 +66,7 @@ impl Default for LiveWindow {
             job: None,
             status: "Idle. No microphone or speaker is open.".into(),
             transcript: String::new(),
+            spoken_request: None,
         }
     }
 }
@@ -88,6 +90,7 @@ impl LiveWindow {
             return Err("both Live approvals required".into());
         }
         self.transcript.clear();
+        self.spoken_request = None;
         let lease = Arc::new(Lease::new());
         let token = lease.clone();
         let thread = thread::Builder::new()
@@ -146,7 +149,7 @@ impl LiveWindow {
                 |p| {
                     if !lease.cancelled(false) {
                         if let Ok(mut text) = lease.transcript.lock() {
-                            *text = (p.user_text.clone(), p.agent_text.clone());
+                            *text = (p.user_text.clone(), p.agent_text.clone(), p.user_final);
                         }
                     }
                 },
@@ -165,8 +168,13 @@ impl LiveWindow {
         Ok(())
     }
 
+    pub fn spoken_request(&self) -> Option<&str> {
+        self.spoken_request.as_deref()
+    }
+
     pub fn stop(&mut self) {
         self.transcript.clear();
+        self.spoken_request = None;
         if let Some(job) = &self.job {
             job.lease.stop.store(true, Ordering::Release);
             self.status = "Stopping Live. Waiting for local worker cleanup.".into();
@@ -180,15 +188,18 @@ impl LiveWindow {
         let cancelled = job.lease.cancelled(true);
         if cancelled {
             self.transcript.clear();
+            self.spoken_request = None;
             self.status = "Stopping Live. Waiting for local worker cleanup.".into();
         } else if let Ok(text) = job.lease.transcript.lock() {
             self.transcript = format!("You: {}\r\nAssistant: {}", text.0, text.1);
+            self.spoken_request = (text.2 && !text.0.trim().is_empty() && text.0.len() <= 2048).then(|| text.0.clone());
         }
         if !job.thread.is_finished() {
             return;
         }
         let job = self.job.take().expect("finished Live worker");
         let result = job.thread.join();
+        self.spoken_request = None;
         if cancelled || !matches!(&result, Ok(Ok(_))) {
             self.transcript.clear();
         }

@@ -1045,10 +1045,10 @@ class Brain:
         )
         if self.cfg.guide and self.cfg.windows_draw:
             prompt += (
-                '\nWindows Guide also supports plain box X Y W H, ellipse X Y W H, line X1 Y1 X2 Y2, '
+                "\nWindows Guide also supports plain box X Y W H, ellipse X Y W H, line X1 Y1 X2 Y2, "
                 'label X Y "text", card X Y "text", text X Y "text", step K X Y "label". '
-                'Use short annotations, never request credentials, and do not add ids, colors or other options. '
-                'All marks expire automatically. Answer using say as before.\n'
+                "Use short annotations, never request credentials, and do not add ids, colors or other options. "
+                "All marks expire automatically. Answer using say as before.\n"
             )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
