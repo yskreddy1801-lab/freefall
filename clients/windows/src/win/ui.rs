@@ -1,7 +1,9 @@
 //! Shared native window presentation helpers. No device or network access.
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{DEFAULT_GUI_FONT, GetStockObject};
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, GetWindowTextW, SendMessageW, SetWindowTextW, WM_SETFONT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowTextLengthW, GetWindowTextW, SendMessageW, SetWindowTextW, WM_SETFONT,
+};
 use windows::core::PCWSTR;
 
 /// Use the system GUI font rather than the legacy Win32 default.

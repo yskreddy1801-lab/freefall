@@ -130,7 +130,11 @@ mod app {
             } else {
                 PreparedProvider::from_windows_vault(provider.trim())?
             };
-            set_text(hwnd, STATUS, "Local setup passed. Model access and billing are checked only during an approved session.");
+            set_text(
+                hwnd,
+                STATUS,
+                "Local setup passed. Model access and billing are checked only during an approved session.",
+            );
         } else {
             set_text(hwnd, STATUS, "Local launch configuration passed. No device or provider was opened.");
         }
@@ -202,7 +206,11 @@ mod app {
                 if (wp.0 & 0xffff) as i32 == CREDENTIALS && ((wp.0 >> 16) & 0xffff) as u32 == BN_CLICKED =>
             {
                 match open_credentials() {
-                    Ok(()) => set_text(hwnd, STATUS, "Add a Generic Credential under Windows Credentials, then Check setup."),
+                    Ok(()) => set_text(
+                        hwnd,
+                        STATUS,
+                        "Add a Generic Credential under Windows Credentials, then Check setup.",
+                    ),
                     Err(error) => set_text(hwnd, STATUS, &error),
                 }
                 LRESULT(0)

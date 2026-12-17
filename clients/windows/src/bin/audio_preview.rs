@@ -356,7 +356,11 @@ mod app {
                     192,
                     534,
                     105,
-                    WS_BORDER.0 | WS_TABSTOP.0 | windows::Win32::UI::WindowsAndMessaging::WS_VSCROLL.0 | ES_MULTILINE as u32 | ES_READONLY as u32,
+                    WS_BORDER.0
+                        | WS_TABSTOP.0
+                        | windows::Win32::UI::WindowsAndMessaging::WS_VSCROLL.0
+                        | ES_MULTILINE as u32
+                        | ES_READONLY as u32,
                 ),
             ] {
                 let control = CreateWindowExW(
