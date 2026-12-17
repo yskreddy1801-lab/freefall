@@ -61,11 +61,38 @@ impl<T: Transport> DesktopSession<T> {
         decision: CaptureDecision,
         monitor: UserMonitor,
     ) -> Result<Self, String> {
+        if !matches!(mode, Mode::DryRun | Mode::Guide) {
+            return Err("desktop acting modes require explicit private action consent".into());
+        }
+        Self::start_inner(transport, backends, mode, scope, decision, monitor)
+    }
+
+    /// Separate approval for acting in exactly one process. Never Drive.
+    #[cfg(any(windows, test))]
+    pub(crate) fn start_background(
+        transport: T,
+        backends: Backends,
+        scope: CaptureScope,
+        capture: CaptureDecision,
+        actions: CaptureDecision,
+        monitor: UserMonitor,
+    ) -> Result<Self, String> {
+        if actions != CaptureDecision::Approved || scope.binding().is_none() {
+            return Err("private background actions require explicit approval and a bound target".into());
+        }
+        Self::start_inner(transport, backends, Mode::Background, scope, capture, monitor)
+    }
+
+    fn start_inner(
+        transport: T,
+        backends: Backends,
+        mode: Mode,
+        scope: CaptureScope,
+        decision: CaptureDecision,
+        monitor: UserMonitor,
+    ) -> Result<Self, String> {
         if decision != CaptureDecision::Approved {
             return Err("screen sharing was not approved".into());
-        }
-        if !matches!(mode, Mode::DryRun | Mode::Guide) {
-            return Err("desktop acting modes require the validated consent and confirmation UI".into());
         }
         let mut cfg = ClientConfig::new(CLIENT_NAME);
         cfg.mode = mode;
@@ -234,6 +261,31 @@ mod tests {
                 .is_err()
             );
             assert_eq!(*handles.grabs.borrow(), 0);
+            assert_eq!(brain.recv(T).unwrap(), Some(Incoming::Closed));
+        }
+    }
+
+    #[test]
+    fn background_requires_both_approvals_and_private_binding() {
+        let target = freefall_client_core::runner::FAKE_TARGET;
+        let private = CaptureScope::Private {
+            display: 1,
+            binding: target,
+            name: "fixture.exe".into(),
+        };
+        for (scope, capture, actions) in [
+            (private.clone(), CaptureDecision::Denied, CaptureDecision::Approved),
+            (private, CaptureDecision::Approved, CaptureDecision::Denied),
+            (CaptureScope::FullScreen { display: 1 }, CaptureDecision::Approved, CaptureDecision::Approved),
+        ] {
+            let (transport, mut brain) = mem_pair();
+            let (backends, handles) = fakes::backends(Some(target));
+            assert!(
+                DesktopSession::start_background(transport, backends, scope, capture, actions, Box::new(Vec::new))
+                    .is_err()
+            );
+            assert_eq!(*handles.grabs.borrow(), 0);
+            assert!(handles.posted.borrow().is_empty());
             assert_eq!(brain.recv(T).unwrap(), Some(Incoming::Closed));
         }
     }
