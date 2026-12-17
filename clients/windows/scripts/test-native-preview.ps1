@@ -2,9 +2,11 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Executable,
     [string]$Python,
-    [switch]$Audio
+    [switch]$Audio,
+    [string]$BenchmarkOutput
 )
 if ($Audio -and $Python) { throw 'Use either the audio or cloud smoke mode' }
+if ($BenchmarkOutput -and ($Audio -or $Python)) { throw 'Benchmark supports only simulation' }
 $ErrorActionPreference = 'Stop'
 
 # Only the child launched by this script is addressed. No global input.
@@ -269,6 +271,49 @@ try {
         [FreefallPreviewSmoke]::Find($childPid, '#32770', 'SaiVa AI voice consent') -eq [IntPtr]::Zero -and
         (Enabled 108) -and -not (Enabled 109) -and
         [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Simulated request completed.'
+    }
+    if ($BenchmarkOutput) {
+        # Synthetic UI round-trip benchmark, not a real provider latency measurement.
+        # Sample only our own process. Do not record screen, audio or request content.
+        $samples = [System.Collections.Generic.List[double]]::new()
+        $process.Refresh()
+        $cpuStart = $process.TotalProcessorTime.TotalMilliseconds
+        $initialWorkingSet = $process.WorkingSet64
+        $maxWorkingSet = $initialWorkingSet
+        $wall = [Diagnostics.Stopwatch]::StartNew()
+        for ($i = 0; $i -lt 20; $i++) {
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            [FreefallPreviewSmoke]::Set($window, $childPid, 103, "synthetic benchmark request $i")
+            [FreefallPreviewSmoke]::Command($window, $childPid, 104)
+            Wait-Check "benchmark request $i" {
+                $reply = [FreefallPreviewSmoke]::Text($window, $childPid, 106)
+                $reply.Contains("synthetic benchmark request $i") -and
+                [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Simulated request completed.'
+            }
+            $samples.Add($timer.Elapsed.TotalMilliseconds)
+            $process.Refresh()
+            $maxWorkingSet = [Math]::Max($maxWorkingSet, $process.WorkingSet64)
+        }
+        $sorted = @($samples | Sort-Object)
+        $process.Refresh()
+        $report = [ordered]@{
+            schema = 1
+            workload = 'native simulated desktop request-response (no capture, devices or provider)'
+            polling_interval_ms = 100
+            count = $samples.Count
+            latency_ms = [ordered]@{
+                min = $sorted[0]
+                median = ($sorted[9] + $sorted[10]) / 2
+                p95 = $sorted[18]
+                max = $sorted[19]
+            }
+            wall_ms = $wall.Elapsed.TotalMilliseconds
+            cpu_ms = $process.TotalProcessorTime.TotalMilliseconds - $cpuStart
+            initial_working_set_bytes = $initialWorkingSet
+            max_sampled_working_set_bytes = $maxWorkingSet
+            final_working_set_bytes = $process.WorkingSet64
+        }
+        $report | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $BenchmarkOutput -Encoding utf8
     }
     [FreefallPreviewSmoke]::Command($window, $childPid, 102)
     Wait-Check 'session stopped' {

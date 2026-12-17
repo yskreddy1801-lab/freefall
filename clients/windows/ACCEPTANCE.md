@@ -67,3 +67,6 @@ Save mode/model, close and reopen launcher, verify selection restored without au
 
 ### Notification area
 With no active assistant, click Hide to tray. Confirm the launcher hides, the SaiVa AI tray icon appears, and clicking the icon restores the launcher without opening a capture session. Restart Explorer while hidden and verify the launcher restores. The tray action is disabled while a child assistant is active. Closing the restored launcher removes its icon.
+
+### Simulation performance baseline
+The Windows CI smoke test records 20 distinct simulated UI request/response round trips, elapsed and CPU time, median/p95/max latency and sampled working set in `saiva-ai-simulation-benchmark.json`. The 100 ms UI polling interval is included in these measurements. This is not a measurement of real capture, model inference, microphone or computer-action latency. Those workloads require the physical-device benchmark and provider credentials.
