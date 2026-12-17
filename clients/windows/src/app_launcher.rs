@@ -1,0 +1,131 @@
+//! Pure, allowlisted native launcher plan. No shell or credentials in arguments.
+use std::ffi::OsString;
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchMode {
+    Simulated,
+    OfflineBrain,
+    OfflineCapture,
+    OfflinePrivate,
+    LocalAudio,
+    LocalSpeech,
+    LocalDuplex,
+    CloudSynthetic,
+    CloudCapture,
+    CloudPrivate,
+    CloudBackground,
+    CloudGuide,
+    CloudLive,
+    CloudLiveScreen,
+}
+
+pub const MODES: [(LaunchMode, &str); 14] = [
+    (LaunchMode::Simulated, "Simulation (no devices or provider)"),
+    (LaunchMode::OfflineBrain, "Offline brain test"),
+    (LaunchMode::OfflineCapture, "Offline screen capture"),
+    (LaunchMode::OfflinePrivate, "Offline private-app capture"),
+    (LaunchMode::LocalAudio, "Local audio recording and playback"),
+    (LaunchMode::LocalSpeech, "Local speech recognition"),
+    (LaunchMode::LocalDuplex, "Local duplex audio test"),
+    (LaunchMode::CloudSynthetic, "AI with synthetic screen"),
+    (LaunchMode::CloudCapture, "AI with primary screen"),
+    (LaunchMode::CloudPrivate, "AI with private application"),
+    (LaunchMode::CloudBackground, "Private background actions"),
+    (LaunchMode::CloudGuide, "Visual Guide"),
+    (LaunchMode::CloudLive, "Live voice"),
+    (LaunchMode::CloudLiveScreen, "Live voice and screen"),
+];
+
+pub struct LaunchPlan {
+    pub binary: &'static str,
+    pub args: Vec<OsString>,
+}
+
+impl LaunchMode {
+    pub fn needs_python(self) -> bool {
+        !matches!(self, Self::Simulated | Self::LocalAudio)
+    }
+
+    pub fn cloud(self) -> bool {
+        matches!(
+            self,
+            Self::CloudSynthetic | Self::CloudCapture | Self::CloudPrivate | Self::CloudBackground
+                | Self::CloudGuide | Self::CloudLive | Self::CloudLiveScreen
+        )
+    }
+
+    pub fn realtime(self) -> bool {
+        matches!(self, Self::CloudLive | Self::CloudLiveScreen)
+    }
+
+    pub fn plan(self, python: Option<&Path>, provider: &str) -> Result<LaunchPlan, String> {
+        if self.cloud() {
+            if self.realtime() {
+                crate::desktop_provider::live_endpoint(provider)?;
+            } else {
+                crate::desktop_provider::validate_desktop_route(provider)?;
+            }
+        } else if !provider.is_empty() {
+            return Err("offline modes do not accept a cloud provider".into());
+        }
+        let (binary, flag) = match self {
+            Self::Simulated => ("freefall-native-preview.exe", None),
+            Self::OfflineBrain => ("freefall-native-preview.exe", Some("--offline-brain")),
+            Self::OfflineCapture => ("freefall-native-preview.exe", Some("--offline-capture")),
+            Self::OfflinePrivate => ("freefall-native-preview.exe", Some("--offline-private")),
+            Self::LocalAudio => ("freefall-audio-preview.exe", None),
+            Self::LocalSpeech => ("freefall-audio-preview.exe", Some("--local-stt")),
+            Self::LocalDuplex => ("freefall-live-window.exe", Some("--local-device")),
+            Self::CloudSynthetic => ("freefall-native-preview.exe", Some("--cloud-vault-synthetic")),
+            Self::CloudCapture => ("freefall-native-preview.exe", Some("--cloud-vault-capture")),
+            Self::CloudPrivate => ("freefall-native-preview.exe", Some("--cloud-vault-private")),
+            Self::CloudBackground => ("freefall-native-preview.exe", Some("--cloud-vault-background")),
+            Self::CloudGuide => ("freefall-native-preview.exe", Some("--cloud-vault-guide")),
+            Self::CloudLive => ("freefall-live-window.exe", Some("--cloud-vault")),
+            Self::CloudLiveScreen => ("freefall-live-window.exe", Some("--cloud-vault-screen")),
+        };
+        let mut args = Vec::new();
+        if let Some(flag) = flag {
+            let path = python.filter(|p| p.is_absolute() && p.is_file())
+                .ok_or("select a trusted absolute Python executable with Freefall installed")?;
+            args.push(flag.into());
+            args.push(path.as_os_str().to_owned());
+        }
+        if self.cloud() {
+            args.push(provider.into());
+        }
+        Ok(LaunchPlan { binary, args })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_modes_use_fixed_binaries_and_exact_argument_boundaries() {
+        let python = std::env::current_exe().unwrap();
+        for (mode, _) in MODES {
+            let provider = if mode.realtime() { "openai-realtime:test-model" }
+                else if mode.cloud() { "openai:test-model" } else { "" };
+            let plan = mode.plan(Some(&python), provider).unwrap();
+            assert!(matches!(plan.binary, "freefall-native-preview.exe" | "freefall-audio-preview.exe" | "freefall-live-window.exe"));
+            assert_eq!(plan.args.len(), if mode.cloud() { 3 } else if mode.needs_python() { 2 } else { 0 });
+            if mode.needs_python() {
+                assert_eq!(plan.args[1], python.as_os_str());
+                assert!(mode.plan(None, provider).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_unapproved_routes_and_shell_fragments() {
+        let python = std::env::current_exe().unwrap();
+        for bad in ["openai-realtime:a?redirect", "gemini-live:test", "openai-realtime:../a", "openai-realtime:a;whoami"] {
+            assert!(LaunchMode::CloudLiveScreen.plan(Some(&python), bad).is_err());
+        }
+        assert!(LaunchMode::CloudGuide.plan(Some(&python), "http://other.test").is_err());
+        assert!(LaunchMode::Simulated.plan(None, "openai:test-model").is_err());
+    }
+}

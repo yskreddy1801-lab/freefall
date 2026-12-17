@@ -21,7 +21,7 @@ try {
 } finally {
   $env:RUSTFLAGS = $PreviousFlags
 }
-foreach ($Binary in @("freefall-windows", "freefall-native-preview", "freefall-audio-preview", "freefall-live-preview", "freefall-live-window")) {
+foreach ($Binary in @("freefall-windows", "freefall-native-preview", "freefall-audio-preview", "freefall-live-preview", "freefall-live-window", "freefall-app")) {
   Copy-Item (Join-Path $Target "release\$Binary.exe") $Bin
 }
 $WheelDir = Join-Path $OutputDirectory "wheel"
@@ -41,7 +41,8 @@ From PowerShell in this directory:
   $python = (python -c "import sys; print(sys.executable)").Trim()
   $wheel = (Get-ChildItem .\wheel\*.whl).FullName
   & $python -m pip install $wheel
-  & .\Freefall-preview.cmd $python
+  & .\bin\freefall-app.exe --python $python
+Or use the legacy console launcher: .\Freefall-preview.cmd $python
 The launcher starts no capture or network session automatically.
 Use disposable test applications and non-sensitive screen contents.
 For additional modes, run .\Start-Freefall.ps1 -Mode LocalSpeech -Python $python

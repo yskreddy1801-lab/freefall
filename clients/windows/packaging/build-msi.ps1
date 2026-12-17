@@ -43,7 +43,7 @@ cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.t
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 Remove-Item Env:RUSTFLAGS
 $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root "clients\target" }
-foreach ($Binary in @("freefall-windows", "freefall-native-preview", "freefall-audio-preview", "freefall-live-preview", "freefall-live-window")) {
+foreach ($Binary in @("freefall-windows", "freefall-native-preview", "freefall-audio-preview", "freefall-live-preview", "freefall-live-window", "freefall-app")) {
   Copy-Item (Join-Path $TargetDir "release\$Binary.exe") (Join-Path $Stage "bin")
 }
 Copy-Item (Join-Path $Here "Freefall-preview.cmd") $Stage

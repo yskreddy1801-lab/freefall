@@ -21,6 +21,16 @@
       <Directory Id="INSTALLFOLDER" Name="Freefall" />
     </StandardDirectory>
 
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="FreefallProgramMenu" Name="Freefall" />
+    </StandardDirectory>
+
+    <Component Id="ApplicationShortcut" Directory="FreefallProgramMenu" Guid="48A46272-0E7B-42E4-8F21-83E2F31D6F89">
+      <Shortcut Id="FreefallStartMenu" Name="Freefall" Target="[INSTALLFOLDER]bin\freefall-app.exe" WorkingDirectory="INSTALLFOLDER" />
+      <RemoveFolder Id="FreefallProgramMenu" On="uninstall" />
+      <RegistryValue Root="HKLM" Key="Software\Freefall" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
     <!-- Everything build-msi.ps1 staged: bin\, brain\, freefall-brain.cmd, LICENSE. -->
     <ComponentGroup Id="Staged" Directory="INSTALLFOLDER">
       <Files Include="$(var.StageDir)\**" />
@@ -33,6 +43,7 @@
     <Feature Id="Main" Title="Freefall" Level="1">
       <ComponentGroupRef Id="Staged" />
       <ComponentRef Id="PathEntry" />
+      <ComponentRef Id="ApplicationShortcut" />
     </Feature>
   </Package>
 </Wix>

@@ -20,6 +20,7 @@
 //! The `win` module only calls the Windows APIs and is compiled on Windows
 //! (checked from a Mac with `make check-windows`).
 
+pub mod app_launcher;
 pub mod audio;
 pub mod audio_preview;
 pub mod audio_stream;

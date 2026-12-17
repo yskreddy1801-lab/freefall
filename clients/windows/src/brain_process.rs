@@ -181,6 +181,7 @@ impl BrainProcess {
     }
 
     #[cfg(windows)]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn spawn_cloud(
         python: &Path,
         port: u16,

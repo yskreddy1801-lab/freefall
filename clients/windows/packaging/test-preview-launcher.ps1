@@ -3,6 +3,7 @@ param([Parameter(Mandatory = $true)] [string] $PreviewDirectory, [Parameter(Mand
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $Launcher = Join-Path $PreviewDirectory "Start-Freefall.ps1"
+if (-not (Test-Path (Join-Path $PreviewDirectory "bin\freefall-app.exe") -PathType Leaf)) { throw "Native launcher missing" }
 function Assert-Plan($Mode, $ExpectedBinary, $ExpectedFlag, $Provider = "") {
   $ArgsMap = @{Mode = $Mode; Python = $Python; PlanOnly = $true}
   if ($Provider) { $ArgsMap.Provider = $Provider }

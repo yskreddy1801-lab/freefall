@@ -49,6 +49,11 @@ fn route(spec: &str) -> Result<(String, String), String> {
     Ok((endpoint.into(), key.into()))
 }
 
+/// Validate the bundled HTTP route without reading credentials.
+pub fn validate_desktop_route(spec: &str) -> Result<(), String> {
+    route(spec).map(|_| ())
+}
+
 /// The initial Windows Live route is deliberately distinct from the HTTP
 /// provider catalog. Only a bare model identifier is allowed in the query.
 pub fn live_endpoint(spec: &str) -> Result<String, String> {
