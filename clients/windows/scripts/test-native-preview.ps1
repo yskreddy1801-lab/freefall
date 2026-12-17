@@ -282,12 +282,13 @@ try {
         $maxWorkingSet = $initialWorkingSet
         $wall = [Diagnostics.Stopwatch]::StartNew()
         for ($i = 0; $i -lt 20; $i++) {
+            $previous = [FreefallPreviewSmoke]::Text($window, $childPid, 106)
             $timer = [Diagnostics.Stopwatch]::StartNew()
             [FreefallPreviewSmoke]::Set($window, $childPid, 103, "synthetic benchmark request $i")
             [FreefallPreviewSmoke]::Command($window, $childPid, 104)
             Wait-Check "benchmark request $i" {
                 $reply = [FreefallPreviewSmoke]::Text($window, $childPid, 106)
-                $reply.Contains("synthetic benchmark request $i") -and
+                $reply -ne $previous -and $reply.Contains("No screen was read") -and
                 [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Simulated request completed.'
             }
             $samples.Add($timer.Elapsed.TotalMilliseconds)
