@@ -153,7 +153,7 @@ mod app {
             MessageBoxW(
                 Some(hwnd),
                 text,
-                w!("Freefall local audio consent"),
+                w!("SaiVa AI local audio consent"),
                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
             ) == IDYES
         };
@@ -285,7 +285,7 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                w!("Freefall — local audio test"),
+                w!("SaiVa AI — local audio test"),
                 WS_CAPTION | WS_SYSMENU,
                 120,
                 120,

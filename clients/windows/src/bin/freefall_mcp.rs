@@ -4,11 +4,11 @@ use std::io::{self, BufRead, Write};
 
 fn tools() -> Value {
     json!({"tools":[
-        {"name":"freefall_observe","description":"Read the approved private screenshot","inputSchema":{"type":"object","additionalProperties":false}},
-        {"name":"freefall_tasks","description":"List current session tasks","inputSchema":{"type":"object","additionalProperties":false}},
-        {"name":"freefall_task_status","description":"Inspect one task","inputSchema":{"type":"object","properties":{"id":{"type":"integer","minimum":1}},"required":["id"],"additionalProperties":false}},
-        {"name":"freefall_run_task","description":"Ask a read-only question about the approved app","inputSchema":{"type":"object","properties":{"text":{"type":"string","maxLength":2048}},"required":["text"],"additionalProperties":false}},
-        {"name":"freefall_stop","description":"Cancel the current task","inputSchema":{"type":"object","additionalProperties":false}}
+        {"name":"saiva_observe","description":"Read the approved private screenshot","inputSchema":{"type":"object","additionalProperties":false}},
+        {"name":"saiva_tasks","description":"List current session tasks","inputSchema":{"type":"object","additionalProperties":false}},
+        {"name":"saiva_task_status","description":"Inspect one task","inputSchema":{"type":"object","properties":{"id":{"type":"integer","minimum":1}},"required":["id"],"additionalProperties":false}},
+        {"name":"saiva_run_task","description":"Ask a read-only question about the approved app","inputSchema":{"type":"object","properties":{"text":{"type":"string","maxLength":2048}},"required":["text"],"additionalProperties":false}},
+        {"name":"saiva_stop","description":"Cancel the current task","inputSchema":{"type":"object","additionalProperties":false}}
     ]})
 }
 
@@ -16,13 +16,21 @@ fn operation(params: &Value) -> Result<Value, &'static str> {
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let args = args.as_object().ok_or("invalid arguments")?;
     match params["name"].as_str() {
-        Some("freefall_observe") if args.is_empty() => Ok(json!({"op":"observe"})),
-        Some("freefall_tasks") if args.is_empty() => Ok(json!({"op":"tasks"})),
-        Some("freefall_stop") if args.is_empty() => Ok(json!({"op":"stop"})),
-        Some("freefall_task_status") if args.len() == 1 && args.get("id").and_then(Value::as_u64).is_some_and(|id| id > 0) => {
+        Some("saiva_observe") if args.is_empty() => Ok(json!({"op":"observe"})),
+        Some("saiva_tasks") if args.is_empty() => Ok(json!({"op":"tasks"})),
+        Some("saiva_stop") if args.is_empty() => Ok(json!({"op":"stop"})),
+        Some("saiva_task_status")
+            if args.len() == 1 && args.get("id").and_then(Value::as_u64).is_some_and(|id| id > 0) =>
+        {
             Ok(json!({"op":"task_status","id":args["id"]}))
         }
-        Some("freefall_run_task") if args.len() == 1 && args.get("text").and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty() && t.chars().count() <= 2048) => {
+        Some("saiva_run_task")
+            if args.len() == 1
+                && args
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| !t.trim().is_empty() && t.chars().count() <= 2048) =>
+        {
             Ok(json!({"op":"run_task","text":args["text"]}))
         }
         _ => Err("unknown tool or invalid arguments"),
@@ -35,13 +43,17 @@ fn dispatch(request: Value, call: impl FnOnce(Value) -> Result<Value, String>) -
     }
     let id = request.get("id")?;
     let result = match request["method"].as_str()? {
-        "initialize" => json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"freefall-windows","version":env!("CARGO_PKG_VERSION")}}),
+        "initialize" => {
+            json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"SaiVa AI","version":env!("CARGO_PKG_VERSION")}})
+        }
         "ping" => json!({}),
         "tools/list" => tools(),
         "tools/call" => {
             let op = match operation(&request["params"]) {
                 Ok(op) => op,
-                Err(message) => return Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":message}})),
+                Err(message) => {
+                    return Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":message}}));
+                }
             };
             let observe = op["op"] == "observe";
             match call(op) {
@@ -50,7 +62,9 @@ fn dispatch(request: Value, call: impl FnOnce(Value) -> Result<Value, String>) -
                     json!({"content":[{"type":"text","text":value.to_string()},{"type":"image","data":jpeg,"mimeType":"image/jpeg"}]})
                 }
                 Ok(value) => json!({"content":[{"type":"text","text":value.to_string()}]}),
-                Err(_) => json!({"isError":true,"content":[{"type":"text","text":"Approved private session unavailable or request refused."}]}),
+                Err(_) => {
+                    json!({"isError":true,"content":[{"type":"text","text":"Approved private session unavailable or request refused."}]})
+                }
             }
         }
         _ => return Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}})),
@@ -69,21 +83,39 @@ fn forward(path: &std::path::Path, mut request: Value) -> Result<Value, String> 
     }
     let data: Value = serde_json::from_slice(&std::fs::read(path).map_err(|_| "session unavailable")?)
         .map_err(|_| "invalid session descriptor")?;
-    let port = data["port"].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| *n != 0).ok_or("invalid port")?;
-    let pid = data["pid"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n != 0).ok_or("invalid pid")?;
-    let token = data["token"].as_str().filter(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit())).ok_or("invalid token")?;
+    let port = data["port"]
+        .as_u64()
+        .and_then(|n| u16::try_from(n).ok())
+        .filter(|n| *n != 0)
+        .ok_or("invalid port")?;
+    let pid = data["pid"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n != 0)
+        .ok_or("invalid pid")?;
+    let token = data["token"]
+        .as_str()
+        .filter(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("invalid token")?;
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let timeout = Duration::from_secs(10);
     let mut stream = TcpStream::connect_timeout(&address, timeout).map_err(|_| "session unavailable")?;
     freefall_windows::owned_brain::owns_connection(&stream, pid)?;
-    stream.set_read_timeout(Some(timeout)).map_err(|_| "session unavailable")?;
-    stream.set_write_timeout(Some(timeout)).map_err(|_| "session unavailable")?;
+    stream
+        .set_read_timeout(Some(timeout))
+        .map_err(|_| "session unavailable")?;
+    stream
+        .set_write_timeout(Some(timeout))
+        .map_err(|_| "session unavailable")?;
     request["token"] = json!(token);
     let mut encoded = serde_json::to_vec(&request).map_err(|_| "invalid request")?;
     encoded.push(b'\n');
     stream.write_all(&encoded).map_err(|_| "session unavailable")?;
     let mut line = String::new();
-    io::BufReader::new(stream).take(16 << 20).read_line(&mut line).map_err(|_| "session unavailable")?;
+    io::BufReader::new(stream)
+        .take(16 << 20)
+        .read_line(&mut line)
+        .map_err(|_| "session unavailable")?;
     let reply: Value = serde_json::from_str(&line).map_err(|_| "invalid response")?;
     reply.get("value").cloned().ok_or("session unavailable".into())
 }
@@ -96,8 +128,13 @@ fn forward(_: &std::path::Path, _: Value) -> Result<Value, String> {
 fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let path = args.next().map(std::path::PathBuf::from);
-    let Some(path) = path.filter(|p| p.is_absolute() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("desktop-mcp-") && n.ends_with(".json"))) else {
-        eprintln!("usage: freefall-mcp ABSOLUTE_SESSION_DESCRIPTOR");
+    let Some(path) = path.filter(|p| {
+        p.is_absolute()
+            && p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("desktop-mcp-") && n.ends_with(".json"))
+    }) else {
+        eprintln!("usage: SaiVaAI-mcp ABSOLUTE_SESSION_DESCRIPTOR");
         std::process::exit(2);
     };
     if args.next().is_some() {
@@ -133,14 +170,23 @@ mod tests {
 
     #[test]
     fn only_read_only_operations_and_explicit_requests() {
-        assert_eq!(operation(&json!({"name":"freefall_run_task","arguments":{"text":"Describe the app"}})).unwrap(), json!({"op":"run_task","text":"Describe the app"}));
+        assert_eq!(
+            operation(&json!({"name":"saiva_run_task","arguments":{"text":"Describe the app"}})).unwrap(),
+            json!({"op":"run_task","text":"Describe the app"})
+        );
         for params in [
-            json!({"name":"freefall_act","arguments":{"lines":["click 1 1"]}}),
-            json!({"name":"freefall_run_task","arguments":{"text":"test","mode":"drive"}}),
-            json!({"name":"freefall_observe","arguments":{"display":2}}),
+            json!({"name":"saiva_act","arguments":{"lines":["click 1 1"]}}),
+            json!({"name":"saiva_run_task","arguments":{"text":"test","mode":"drive"}}),
+            json!({"name":"saiva_observe","arguments":{"display":2}}),
         ] {
             assert!(operation(&params).is_err());
         }
-        assert!(dispatch(json!({"jsonrpc":"2.0","method":"tools/call","params":{"name":"freefall_stop"}}), |_| panic!("notification acted")).is_none());
+        assert!(
+            dispatch(
+                json!({"jsonrpc":"2.0","method":"tools/call","params":{"name":"saiva_stop"}}),
+                |_| panic!("notification acted")
+            )
+            .is_none()
+        );
     }
 }

@@ -121,7 +121,7 @@ mod app {
             MessageBoxW(
                 Some(hwnd),
                 text,
-                w!("Freefall Live consent"),
+                w!("SaiVa AI Live consent"),
                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
             ) == IDYES
         }
@@ -323,11 +323,11 @@ mod app {
                 WINDOW_EX_STYLE(0),
                 class,
                 if screen {
-                    w!("Freefall — OpenAI Realtime voice and screen")
+                    w!("SaiVa AI — OpenAI Realtime voice and screen")
                 } else if external {
-                    w!("Freefall — OpenAI Realtime audio only")
+                    w!("SaiVa AI — OpenAI Realtime audio only")
                 } else {
-                    w!("Freefall — local Live diagnostic")
+                    w!("SaiVa AI — local Live diagnostic")
                 },
                 WS_CAPTION | WS_SYSMENU,
                 120,

@@ -429,7 +429,9 @@ impl Preview {
                     if let Some(observed) = &result.observed {
                         if observed["guide_clear"].as_bool() == Some(true) {
                             self.guide_rect = None;
-                        } else if let Ok(rect) = serde_json::from_value::<freefall_client_core::guide::Mark>(observed["guide_mark"].clone()) {
+                        } else if let Ok(rect) =
+                            serde_json::from_value::<freefall_client_core::guide::Mark>(observed["guide_mark"].clone())
+                        {
                             self.guide_rect = Some((rect, Instant::now() + Duration::from_secs(5)));
                         }
                     }

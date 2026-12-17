@@ -1,4 +1,4 @@
-//! One native launch/settings window for the staged Freefall application.
+//! One native launch/settings window for the staged SaiVa AI application.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(not(windows))]
@@ -10,7 +10,7 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     if let Err(error) = app::run() {
-        eprintln!("Freefall launcher: {error}");
+        eprintln!("SaiVa AI launcher: {error}");
         std::process::exit(1);
     }
 }
@@ -334,7 +334,7 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                w!("Freefall for Windows"),
+                w!("SaiVa AI for Windows"),
                 WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                 100,
                 100,
@@ -350,7 +350,7 @@ mod app {
                 child(
                     hwnd,
                     w!("STATIC"),
-                    w!("FREEFALL  |  Desktop assistant"),
+                    w!("SaiVa AI  |  Desktop assistant"),
                     201,
                     0,
                     [24, 20, 650, 24],

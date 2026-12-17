@@ -234,15 +234,15 @@ mod app {
             let status = if !ui.hud || ui.closing || !ui.preview.is_open() {
                 None
             } else if ui.speech.phase == SpeechPhase::Recording {
-                Some("Freefall | Listening locally")
+                Some("SaiVa AI | Listening locally")
             } else if ui.voice.is_busy() {
-                Some("Freefall | Speaking")
+                Some("SaiVa AI | Speaking")
             } else if ui.preview.phase == Phase::Ready && ui.preview.busy {
-                Some("Freefall | Working")
+                Some("SaiVa AI | Working")
             } else if ui.ptt_until.is_some() {
-                Some("Freefall | Hold Ctrl+Alt+Space")
+                Some("SaiVa AI | Hold Ctrl+Alt+Space")
             } else {
-                Some("Freefall | Session active")
+                Some("SaiVa AI | Session active")
             };
             (status, ui.hud, ui.ptt_until.is_some(), ptt_available(ui))
         });
@@ -348,7 +348,7 @@ mod app {
                 w!(
                     "Arm one local recording for the next 60 seconds? Hold Ctrl+Alt+Space, then release (maximum 15 seconds). Audio stays local; transcription and Send require separate approval. Disarm, Stop or Close cancels."
                 ),
-                w!("Freefall global push-to-talk consent"),
+                w!("SaiVa AI global push-to-talk consent"),
                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
             ) == IDYES
         };
@@ -428,9 +428,9 @@ mod app {
             MessageBoxW(
                 Some(hwnd),
                 w!(
-                    "Read the displayed response aloud through the installed Windows system voice? Nearby people may hear it. Stop voice or Stop session cancels. No external TTS service is called by Freefall."
+                    "Read the displayed response aloud through the installed Windows system voice? Nearby people may hear it. Stop voice or Stop session cancels. No external TTS service is called by SaiVa AI."
                 ),
-                w!("Freefall voice consent"),
+                w!("SaiVa AI voice consent"),
                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
             ) == IDYES
         };
@@ -479,7 +479,7 @@ mod app {
                         "Record the default microphone for up to five seconds? Audio stays local. Stop or Discard cancels."
                     )
                 },
-                w!("Freefall local speech consent"),
+                w!("SaiVa AI local speech consent"),
                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
             ) == IDYES
         };
@@ -584,13 +584,13 @@ mod app {
                         Some(hwnd),
                         disclosure,
                         if private && cloud.is_some() {
-                            w!("Freefall private cloud sharing")
+                            w!("SaiVa AI private cloud sharing")
                         } else if private {
-                            w!("Freefall private application sharing")
+                            w!("SaiVa AI private application sharing")
                         } else if capture && cloud.is_some() {
-                            w!("Freefall cloud screen sharing")
+                            w!("SaiVa AI cloud screen sharing")
                         } else {
-                            w!("Freefall simulation")
+                            w!("SaiVa AI simulation")
                         },
                         MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
                     ) == IDYES
@@ -607,10 +607,10 @@ mod app {
                                     w!("Allow actual pointer clicks, scroll, plain text and limited navigation keys in the selected foreground application, and share its non-password accessibility data? Actions may change real data. Global shortcuts, holds, drags and confirmation-required actions are denied. After Send, bring only the selected app forward. Stop or Esc twice ends consent. Use a disposable app.")
                                 } else {
                                     w!(
-                                    "Allow Freefall to read the selected application's non-password accessibility controls and values, send that data to the selected provider, and operate its supported controls? Buttons and text may change real data. Raw mouse and keyboard injection and confirmation-required operations are denied. Use a disposable test app. Stop or Close ends permission. Approve private background actions?"
+                                    "Allow SaiVa AI to read the selected application's non-password accessibility controls and values, send that data to the selected provider, and operate its supported controls? Buttons and text may change real data. Raw mouse and keyboard injection and confirmation-required operations are denied. Use a disposable test app. Stop or Close ends permission. Approve private background actions?"
                                     )
                                 },
-                                w!("Freefall private action consent"),
+                                w!("SaiVa AI private action consent"),
                                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
                             ) == IDYES
                         });
@@ -624,7 +624,7 @@ mod app {
                                 w!(
                                     "Allow a local MCP client with access to the session descriptor in your Windows user profile to read this selected application's screenshots, submit read-only questions to the approved provider, inspect tasks and cancel tasks? The MCP client may retain or forward screenshots. No computer actions, mode changes or provider changes are allowed. Stop session or Close revokes access."
                                 ),
-                                w!("Freefall private MCP consent"),
+                                w!("SaiVa AI private MCP consent"),
                                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
                             ) == IDYES
                         });
@@ -653,15 +653,12 @@ mod app {
                                 CaptureDecision::Approved,
                                 CaptureDecision::Approved,
                             ),
-                            (Some(path), Some(provider)) if vault => {
-                                ui.preview
-                                    .start_cloud_private(
-                                        path,
-                                        if mcp { provider.approve_private_mcp() } else { provider },
-                                        app,
-                                        CaptureDecision::Approved,
-                                    )
-                            }
+                            (Some(path), Some(provider)) if vault => ui.preview.start_cloud_private(
+                                path,
+                                if mcp { provider.approve_private_mcp() } else { provider },
+                                app,
+                                CaptureDecision::Approved,
+                            ),
                             (Some(_), Some(_)) => Err("private cloud sharing requires Windows vault mode".into()),
                             (Some(path), None) => {
                                 ui.preview.start_offline_private(path, app, CaptureDecision::Approved)
@@ -915,21 +912,21 @@ mod app {
                 WINDOW_EX_STYLE(0),
                 class,
                 if mcp {
-                    w!("Freefall — private MCP assistant")
+                    w!("SaiVa AI — private MCP assistant")
                 } else if drive {
-                    w!("Freefall — private Drive")
+                    w!("SaiVa AI — private Drive")
                 } else if guide {
-                    w!("Freefall — visual Guide")
+                    w!("SaiVa AI — visual Guide")
                 } else if background {
-                    w!("Freefall — private background actions")
+                    w!("SaiVa AI — private background actions")
                 } else if private && cloud_mode {
-                    w!("Freefall — private cloud sharing")
+                    w!("SaiVa AI — private cloud sharing")
                 } else if private {
-                    w!("Freefall — private application sharing")
+                    w!("SaiVa AI — private application sharing")
                 } else if capture && cloud_mode {
-                    w!("Freefall — cloud screen sharing")
+                    w!("SaiVa AI — cloud screen sharing")
                 } else {
-                    w!("Freefall — native simulation")
+                    w!("SaiVa AI — native simulation")
                 },
                 WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                 120,
@@ -1019,7 +1016,7 @@ mod app {
                 STOP,
                 [186, 94, 160, 34],
             )?;
-            child(hwnd, w!("STATIC"), w!("Ask Freefall"), 0, 202, [24, 148, 650, 22])?;
+            child(hwnd, w!("STATIC"), w!("Ask SaiVa AI"), 0, 202, [24, 148, 650, 22])?;
             child(
                 hwnd,
                 w!("EDIT"),

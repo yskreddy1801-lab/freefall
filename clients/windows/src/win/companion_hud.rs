@@ -27,7 +27,7 @@ impl CompanionHud {
                 CreateWindowExW(
                     WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
                     w!("STATIC"),
-                    w!("Freefall"),
+                    w!("SaiVa AI"),
                     WS_POPUP | WS_BORDER | WINDOW_STYLE(1),
                     (GetSystemMetrics(SM_CXSCREEN) - 265).max(0),
                     20,

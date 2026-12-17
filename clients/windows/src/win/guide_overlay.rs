@@ -129,13 +129,17 @@ impl GuideOverlay {
         let hwnd = match result {
             Ok(hwnd) => hwnd,
             Err(_) => {
-                unsafe { let _ = DeleteObject(HGDIOBJ(region.0)); }
+                unsafe {
+                    let _ = DeleteObject(HGDIOBJ(region.0));
+                }
                 return Err("Guide window unavailable".into());
             }
         };
         self.windows.push(hwnd);
         if unsafe { SetWindowRgn(hwnd, Some(region), true) } == 0 {
-            unsafe { let _ = DeleteObject(HGDIOBJ(region.0)); }
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(region.0));
+            }
             self.clear();
             return Err("Guide region rejected".into());
         }
