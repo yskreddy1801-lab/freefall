@@ -132,6 +132,7 @@ impl LiveWindow {
         provider: crate::desktop_provider::PreparedProvider,
         microphone: AudioConsent,
         speaker: AudioConsent,
+        screen: crate::desktop_session::CaptureDecision,
     ) -> Result<(), String> {
         provider.live_disclosure()?;
         self.start_with(microphone, speaker, move |lease| {
@@ -140,6 +141,7 @@ impl LiveWindow {
                 &provider,
                 microphone,
                 speaker,
+                screen,
                 || lease.cancelled(false),
                 |p| {
                     if !lease.cancelled(false) {
@@ -154,7 +156,12 @@ impl LiveWindow {
                 result.final_replies, result.voice_frames
             ))
         })?;
-        self.status = "Starting approved OpenAI Realtime audio-only session. Stop cancels.".into();
+        self.status = if screen == crate::desktop_session::CaptureDecision::Approved {
+            "Starting approved OpenAI Realtime voice and primary-display sharing. Stop cancels."
+        } else {
+            "Starting approved OpenAI Realtime audio-only session. Stop cancels."
+        }
+        .into();
         Ok(())
     }
 
