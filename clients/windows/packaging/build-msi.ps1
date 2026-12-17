@@ -19,7 +19,7 @@
 param(
   # Pinned upstream GitHub release asset and its published SHA-256 digest.
   [string] $PythonUrl = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only.tar.gz",
-  [ValidatePattern('^[0-9a-fA-F]{64}
+  [ValidatePattern('^[0-9a-fA-F]{64}$')] [string] $PythonSha256 = "b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81",
   [string] $Version = "0.2.0",
   [string] $WixVersion = "5.0.2"
 )

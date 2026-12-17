@@ -9,6 +9,20 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+// CREATE_NO_WINDOW: retain the owned child's lifetime pipe and authentication
+// while suppressing its otherwise visible Windows console.
+fn python_command(python: &Path) -> Command {
+    let command = Command::new(python);
+    #[cfg(windows)]
+    let command = {
+        use std::os::windows::process::CommandExt;
+        let mut command = command;
+        command.creation_flags(0x08000000);
+        command
+    };
+    command
+}
+
 pub struct BrainProcess {
     child: Child,
 }
@@ -20,7 +34,7 @@ fn launch_command(python: &Path, port: u16, provider: &str) -> io::Result<Comman
             "an absolute Python executable, nonzero port and provider are required",
         ));
     }
-    let mut cmd = Command::new(python);
+    let mut cmd = python_command(python);
     cmd.args([
         "-I",
         "-B",
@@ -104,7 +118,7 @@ impl BrainProcess {
                 "trusted absolute Python and port required",
             ));
         }
-        let mut command = Command::new(python);
+        let mut command = python_command(python);
         command
             .args(["-I", "-B", "-u", "-m", module, "--port"])
             .arg(port.to_string())
@@ -152,7 +166,7 @@ impl BrainProcess {
                 "trusted absolute Python and approved Live route required",
             ));
         }
-        let mut command = Command::new(python);
+        let mut command = python_command(python);
         provider.apply_environment(&mut command);
         command
             .args(["-I", "-B", "-u", "-m", "freefall.desktop_live_cloud", "--port"])
@@ -199,7 +213,7 @@ impl BrainProcess {
                 "trusted absolute Python and port required",
             ));
         }
-        let mut command = Command::new(python);
+        let mut command = python_command(python);
         provider.apply_environment(&mut command);
         command
             .args(["-I", "-B", "-u", "-m", "freefall.desktop_cloud", "--port"])

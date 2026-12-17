@@ -39,6 +39,15 @@ class DesktopCloudProvider:
                 "store": False,
                 "max_output_tokens": max_tokens,
             }
+            # Preserve text legibility in desktop screenshots. The shared
+            # adapter remains unchanged for non-desktop callers.
+            if images:
+                for item in body["input"]:
+                    content = item["content"]
+                    if isinstance(content, list):
+                        for part in content:
+                            if part.get("type") == "input_image":
+                                part["detail"] = "high"
         else:
             body = build_payload(self.model, messages, images, max_tokens)
 

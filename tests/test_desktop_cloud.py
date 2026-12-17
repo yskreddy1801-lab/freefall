@@ -3,11 +3,13 @@
 import asyncio
 import json
 import struct
+from io import BytesIO
 
 import httpx
 import pytest
+from PIL import Image
 
-from freefall.desktop_cloud import PrivateFrames, checked_message, session_data
+from freefall.desktop_cloud import PrivateFrames, checked_message, read_only_answer, session_data
 from freefall.desktop_cloud_http import DesktopCloudProvider
 from freefall.desktop_provider import prepare
 from freefall.providers.base import ProviderError
@@ -273,3 +275,38 @@ def test_private_drive_requires_explicit_consent_and_target():
         session_data(raw, drive=True)
     with pytest.raises(ValueError):
         session_data(raw, drive=True, background=True, private_app="fixture.exe")
+
+
+def test_read_only_vision_sends_actual_jpeg_and_never_commands(monkeypatch, tmp_path):
+    import base64
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only-credential")
+    cfg = prepare("openai:test-model", str(tmp_path))
+    buffer = BytesIO()
+    Image.new("RGB", (32, 24), "blue").save(buffer, format="JPEG")
+    jpeg = buffer.getvalue()
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        parts = body["input"][-1]["content"]
+        assert parts[0] == {"type": "input_text", "text": "What is visible?"}
+        assert parts[1]["type"] == "input_image"
+        assert parts[1]["detail"] == "high"
+        assert base64.b64decode(parts[1]["image_url"].split(",", 1)[1]) == jpeg
+        assert "tools" not in body
+        assert body["store"] is False
+        return httpx.Response(
+            200,
+            text='data: {"type":"response.output_text.delta","delta":"A blue rectangle."}\n\n'
+            'data: {"type":"response.completed","response":{}}\n\n',
+        )
+
+    provider = DesktopCloudProvider(cfg.provider, cfg, transport=httpx.MockTransport(handler))
+    assert asyncio.run(read_only_answer(provider, Frame(jpeg, 32, 24, 0), "What is visible?", 300)) == (
+        "A blue rectangle."
+    )
+    with pytest.raises(ProviderError, match="screen frame"):
+        asyncio.run(read_only_answer(provider, None, "What is visible?", 300))
+    assert len(calls) == 1
