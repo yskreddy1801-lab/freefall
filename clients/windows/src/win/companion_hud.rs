@@ -37,7 +37,8 @@ impl CompanionHud {
                     None,
                     None,
                 )
-            }.map_err(|_| "companion window unavailable")?;
+            }
+            .map_err(|_| "companion window unavailable")?;
             self.hwnd = Some(hwnd);
             // SAFETY: never display the HUD unless capture exclusion succeeds.
             if unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) }.is_err() {

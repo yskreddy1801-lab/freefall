@@ -27,12 +27,11 @@ mod app {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        BN_CLICKED, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBS_DROPDOWNLIST,
-        CBN_SELCHANGE, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL,
-        GetDlgItem, GetMessageW, GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW,
-        IsDialogMessageW, KillTimer, LoadCursorW, MSG, PostQuitMessage, RegisterClassW, SW_SHOW,
-        SendMessageW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE,
-        WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION,
+        BN_CLICKED, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE, CBS_DROPDOWNLIST,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, GetDlgItem, GetMessageW,
+        GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW, IsDialogMessageW, KillTimer, LoadCursorW, MSG,
+        PostQuitMessage, RegisterClassW, SW_SHOW, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION,
         WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
@@ -81,7 +80,10 @@ mod app {
             let combo = GetDlgItem(Some(hwnd), MODE).map_err(|_| "mode picker unavailable")?;
             SendMessageW(combo, CB_GETCURSEL, None, None).0
         };
-        MODES.get(index as usize).map(|(mode, _)| *mode).ok_or("select a mode".into())
+        MODES
+            .get(index as usize)
+            .map(|(mode, _)| *mode)
+            .ok_or("select a mode".into())
     }
 
     fn render(hwnd: HWND) {
@@ -106,7 +108,11 @@ mod app {
         }
         let mode = selection(hwnd)?;
         let python = PathBuf::from(text(hwnd, PYTHON)?);
-        let provider = if mode.cloud() { text(hwnd, PROVIDER)? } else { String::new() };
+        let provider = if mode.cloud() {
+            text(hwnd, PROVIDER)?
+        } else {
+            String::new()
+        };
         let plan = mode.plan(Some(&python), provider.trim())?;
         let bin = STATE.with_borrow(|s| s.bin.clone());
         let executable = bin.join(plan.binary);
@@ -122,7 +128,11 @@ mod app {
             .spawn()
             .map_err(|_| "could not open selected assistant mode")?;
         STATE.with_borrow_mut(|s| s.child = Some(child));
-        set_text(hwnd, STATUS, "Assistant opened. Approve only the scope you need in its window. Close it to switch modes.");
+        set_text(
+            hwnd,
+            STATUS,
+            "Assistant opened. Approve only the scope you need in its window. Close it to switch modes.",
+        );
         render(hwnd);
         Ok(())
     }
@@ -145,7 +155,11 @@ mod app {
                     match child.try_wait() {
                         Ok(Some(status)) => {
                             s.child = None;
-                            Some(if status.success() { "Assistant closed." } else { "Assistant exited with an error." })
+                            Some(if status.success() {
+                                "Assistant closed."
+                            } else {
+                                "Assistant exited with an error."
+                            })
                         }
                         Ok(None) | Err(_) => None,
                     }
@@ -158,7 +172,11 @@ mod app {
             }
             WM_CLOSE => {
                 if STATE.with_borrow(|s| s.child.is_some()) {
-                    set_text(hwnd, STATUS, "Close the active assistant first so its media and input workers can stop.");
+                    set_text(
+                        hwnd,
+                        STATUS,
+                        "Close the active assistant first so its media and input workers can stop.",
+                    );
                 } else {
                     let _ = unsafe { DestroyWindow(hwnd) };
                 }
@@ -177,22 +195,44 @@ mod app {
     }
 
     fn child(
-        hwnd: HWND, class: PCWSTR, title: PCWSTR, id: i32, style: u32, rect: [i32; 4],
+        hwnd: HWND,
+        class: PCWSTR,
+        title: PCWSTR,
+        id: i32,
+        style: u32,
+        rect: [i32; 4],
     ) -> windows::core::Result<HWND> {
         // SAFETY: child window on our UI thread, no custom pointer payload.
         unsafe {
             CreateWindowExW(
-                WINDOW_EX_STYLE(0), class, title, WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style),
-                rect[0], rect[1], rect[2], rect[3], Some(hwnd),
-                Some(HMENU(id as isize as *mut _)), None, None,
+                WINDOW_EX_STYLE(0),
+                class,
+                title,
+                WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style),
+                rect[0],
+                rect[1],
+                rect[2],
+                rect[3],
+                Some(hwnd),
+                Some(HMENU(id as isize as *mut _)),
+                None,
+                None,
             )
         }
     }
 
     pub fn run() -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let bin = exe.parent().ok_or("installed binary directory unavailable")?.to_path_buf();
-        let bundled = bin.parent().ok_or("installed directory unavailable")?.join("brain").join("python").join("python.exe");
+        let bin = exe
+            .parent()
+            .ok_or("installed binary directory unavailable")?
+            .to_path_buf();
+        let bundled = bin
+            .parent()
+            .ok_or("installed directory unavailable")?
+            .join("brain")
+            .join("python")
+            .join("python.exe");
         let args: Vec<_> = std::env::args_os().skip(1).collect();
         let python = match args.as_slice() {
             [] => bundled,
@@ -214,25 +254,103 @@ mod app {
             };
             RegisterClassW(&wc);
             let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE(0), class, w!("Freefall for Windows"), WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                100, 100, 670, 420, None, None, Some(instance.into()), None,
-            ).map_err(|e| e.to_string())?;
+                WINDOW_EX_STYLE(0),
+                class,
+                w!("Freefall for Windows"),
+                WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                100,
+                100,
+                670,
+                420,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
             let controls = || -> windows::core::Result<()> {
-                child(hwnd, w!("STATIC"), w!("Choose an assistant mode"), 201, 0, [16, 16, 600, 24])?;
-                let combo = child(hwnd, w!("COMBOBOX"), w!(""), MODE, WS_TABSTOP.0 | CBS_DROPDOWNLIST as u32, [16, 44, 610, 240])?;
+                child(
+                    hwnd,
+                    w!("STATIC"),
+                    w!("Choose an assistant mode"),
+                    201,
+                    0,
+                    [16, 16, 600, 24],
+                )?;
+                let combo = child(
+                    hwnd,
+                    w!("COMBOBOX"),
+                    w!(""),
+                    MODE,
+                    WS_TABSTOP.0 | CBS_DROPDOWNLIST as u32,
+                    [16, 44, 610, 240],
+                )?;
                 for (_, label) in MODES {
                     let wide: Vec<u16> = label.encode_utf16().chain(Some(0)).collect();
                     let index = SendMessageW(combo, CB_ADDSTRING, None, Some(LPARAM(wide.as_ptr() as isize))).0;
-                    if index < 0 { return Err(windows::core::Error::from_thread()); }
+                    if index < 0 {
+                        return Err(windows::core::Error::from_thread());
+                    }
                 }
                 SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(0)), None);
-                child(hwnd, w!("STATIC"), w!("Python executable (bundled MSI or trusted local Python)"), 202, 0, [16, 90, 610, 24])?;
-                child(hwnd, w!("EDIT"), w!(""), PYTHON, (WS_BORDER | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32, [16, 117, 610, 28])?;
-                child(hwnd, w!("STATIC"), w!("Provider: openai:MODEL / openrouter:MODEL / openai-realtime:MODEL"), 203, 0, [16, 157, 610, 24])?;
-                child(hwnd, w!("EDIT"), w!(""), PROVIDER, (WS_BORDER | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32, [16, 184, 610, 28])?;
-                child(hwnd, w!("STATIC"), w!("Set API keys in Windows Credential Manager: Freefall/desktop/provider/openai or /openrouter. Never paste a key here."), 204, 0, [16, 220, 610, 44])?;
-                child(hwnd, w!("BUTTON"), w!("Open assistant"), START, WS_TABSTOP.0 | BS_PUSHBUTTON as u32, [16, 274, 190, 34])?;
-                child(hwnd, w!("STATIC"), w!("No devices, capture or network opened."), STATUS, 0, [16, 318, 610, 44])?;
+                child(
+                    hwnd,
+                    w!("STATIC"),
+                    w!("Python executable (bundled MSI or trusted local Python)"),
+                    202,
+                    0,
+                    [16, 90, 610, 24],
+                )?;
+                child(
+                    hwnd,
+                    w!("EDIT"),
+                    w!(""),
+                    PYTHON,
+                    (WS_BORDER | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32,
+                    [16, 117, 610, 28],
+                )?;
+                child(
+                    hwnd,
+                    w!("STATIC"),
+                    w!("Provider: openai:MODEL / openrouter:MODEL / openai-realtime:MODEL"),
+                    203,
+                    0,
+                    [16, 157, 610, 24],
+                )?;
+                child(
+                    hwnd,
+                    w!("EDIT"),
+                    w!(""),
+                    PROVIDER,
+                    (WS_BORDER | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32,
+                    [16, 184, 610, 28],
+                )?;
+                child(
+                    hwnd,
+                    w!("STATIC"),
+                    w!(
+                        "Set API keys in Windows Credential Manager: Freefall/desktop/provider/openai or /openrouter. Never paste a key here."
+                    ),
+                    204,
+                    0,
+                    [16, 220, 610, 44],
+                )?;
+                child(
+                    hwnd,
+                    w!("BUTTON"),
+                    w!("Open assistant"),
+                    START,
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                    [16, 274, 190, 34],
+                )?;
+                child(
+                    hwnd,
+                    w!("STATIC"),
+                    w!("No devices, capture or network opened."),
+                    STATUS,
+                    0,
+                    [16, 318, 610, 44],
+                )?;
                 Ok(())
             };
             controls().map_err(|e| e.to_string())?;

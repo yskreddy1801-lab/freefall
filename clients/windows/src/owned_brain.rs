@@ -148,7 +148,8 @@ impl OwnedBrain {
         screen: bool,
     ) -> Result<Self, String> {
         let token = credential()?;
-        let child = BrainProcess::spawn_realtime(python, port, &token, provider, fixture, screen).map_err(|e| e.to_string())?;
+        let child =
+            BrainProcess::spawn_realtime(python, port, &token, provider, fixture, screen).map_err(|e| e.to_string())?;
         Ok(Self { child, token, port })
     }
 

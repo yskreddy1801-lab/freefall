@@ -34,12 +34,14 @@ pub fn mark(line: &str, mapping: Option<Mapping>) -> Result<Option<Mark>, String
         ("highlight", [x, y, w, h]) if *w > 0 && *h > 0 => (*x, *y, x + w, y + h),
         ("circle", [x, y, r]) if *r > 0 => (x - r, y - r, x + r, y + r),
         ("arrow", [x, y, to_x, to_y])
-            if (0..fw).contains(x)
-                && (0..fh).contains(y)
-                && (0..fw).contains(to_x)
-                && (0..fh).contains(to_y) =>
+            if (0..fw).contains(x) && (0..fh).contains(y) && (0..fw).contains(to_x) && (0..fh).contains(to_y) =>
         {
-            ((to_x - 12).max(0), (to_y - 12).max(0), (to_x + 13).min(fw), (to_y + 13).min(fh))
+            (
+                (to_x - 12).max(0),
+                (to_y - 12).max(0),
+                (to_x + 13).min(fw),
+                (to_y + 13).min(fh),
+            )
         }
         _ => return Err("unsupported guide geometry".into()),
     };
@@ -70,12 +72,26 @@ mod tests {
 
     #[test]
     fn marks_map_frame_pixels_without_posting_input() {
-        let m = Mapping { region: [0.0, 0.0, 2000.0, 1000.0], frame: [1000, 500] };
-        assert_eq!(mark("highlight 10 20 30 40", Some(m)).unwrap(), Some(Mark::Rect([20, 40, 60, 80])));
-        assert_eq!(mark("circle 40 40 10", Some(m)).unwrap(), Some(Mark::Rect([60, 60, 40, 40])));
+        let m = Mapping {
+            region: [0.0, 0.0, 2000.0, 1000.0],
+            frame: [1000, 500],
+        };
+        assert_eq!(
+            mark("highlight 10 20 30 40", Some(m)).unwrap(),
+            Some(Mark::Rect([20, 40, 60, 80]))
+        );
+        assert_eq!(
+            mark("circle 40 40 10", Some(m)).unwrap(),
+            Some(Mark::Rect([60, 60, 40, 40]))
+        );
         assert_eq!(mark("clear", None).unwrap(), Some(Mark::Clear));
         assert_eq!(mark("click 10 20", Some(m)).unwrap(), None);
-        for bad in ["highlight -1 0 10 20", "circle 1 1 5", "arrow 0 0 1000 2", "highlight 1 2 3 4 text"] {
+        for bad in [
+            "highlight -1 0 10 20",
+            "circle 1 1 5",
+            "arrow 0 0 1000 2",
+            "highlight 1 2 3 4 text",
+        ] {
             assert!(mark(bad, Some(m)).is_err());
         }
         assert!(mark("circle 40 40 10", None).is_err());

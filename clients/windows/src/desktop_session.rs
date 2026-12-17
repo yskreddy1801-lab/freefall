@@ -333,8 +333,7 @@ mod tests {
             let (transport, mut brain) = mem_pair();
             let (backends, handles) = fakes::backends(Some(target));
             assert!(
-                DesktopSession::start_drive(transport, backends, scope, capture, actions, Box::new(Vec::new))
-                    .is_err()
+                DesktopSession::start_drive(transport, backends, scope, capture, actions, Box::new(Vec::new)).is_err()
             );
             assert_eq!(*handles.grabs.borrow(), 0);
             assert!(handles.posted.borrow().is_empty());

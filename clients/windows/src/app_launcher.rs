@@ -52,8 +52,14 @@ impl LaunchMode {
     pub fn cloud(self) -> bool {
         matches!(
             self,
-            Self::CloudSynthetic | Self::CloudCapture | Self::CloudPrivate | Self::CloudBackground
-                | Self::CloudDrive | Self::CloudGuide | Self::CloudLive | Self::CloudLiveScreen
+            Self::CloudSynthetic
+                | Self::CloudCapture
+                | Self::CloudPrivate
+                | Self::CloudBackground
+                | Self::CloudDrive
+                | Self::CloudGuide
+                | Self::CloudLive
+                | Self::CloudLiveScreen
         )
     }
 
@@ -90,7 +96,8 @@ impl LaunchMode {
         };
         let mut args = Vec::new();
         if let Some(flag) = flag {
-            let path = python.filter(|p| p.is_absolute() && p.is_file())
+            let path = python
+                .filter(|p| p.is_absolute() && p.is_file())
                 .ok_or("select a trusted absolute Python executable with Freefall installed")?;
             args.push(flag.into());
             args.push(path.as_os_str().to_owned());
@@ -110,11 +117,28 @@ mod tests {
     fn all_modes_use_fixed_binaries_and_exact_argument_boundaries() {
         let python = std::env::current_exe().unwrap();
         for (mode, _) in MODES {
-            let provider = if mode.realtime() { "openai-realtime:test-model" }
-                else if mode.cloud() { "openai:test-model" } else { "" };
+            let provider = if mode.realtime() {
+                "openai-realtime:test-model"
+            } else if mode.cloud() {
+                "openai:test-model"
+            } else {
+                ""
+            };
             let plan = mode.plan(Some(&python), provider).unwrap();
-            assert!(matches!(plan.binary, "freefall-native-preview.exe" | "freefall-audio-preview.exe" | "freefall-live-window.exe"));
-            assert_eq!(plan.args.len(), if mode.cloud() { 3 } else if mode.needs_python() { 2 } else { 0 });
+            assert!(matches!(
+                plan.binary,
+                "freefall-native-preview.exe" | "freefall-audio-preview.exe" | "freefall-live-window.exe"
+            ));
+            assert_eq!(
+                plan.args.len(),
+                if mode.cloud() {
+                    3
+                } else if mode.needs_python() {
+                    2
+                } else {
+                    0
+                }
+            );
             if mode.needs_python() {
                 assert_eq!(plan.args[1], python.as_os_str());
                 assert!(mode.plan(None, provider).is_err());
@@ -125,7 +149,12 @@ mod tests {
     #[test]
     fn rejects_unapproved_routes_and_shell_fragments() {
         let python = std::env::current_exe().unwrap();
-        for bad in ["openai-realtime:a?redirect", "gemini-live:test", "openai-realtime:../a", "openai-realtime:a;whoami"] {
+        for bad in [
+            "openai-realtime:a?redirect",
+            "gemini-live:test",
+            "openai-realtime:../a",
+            "openai-realtime:a;whoami",
+        ] {
             assert!(LaunchMode::CloudLiveScreen.plan(Some(&python), bad).is_err());
         }
         assert!(LaunchMode::CloudGuide.plan(Some(&python), "http://other.test").is_err());

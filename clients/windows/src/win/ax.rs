@@ -274,7 +274,6 @@ impl Accessibility for WinAx {
     }
 }
 
-
 /// Revalidate live element ownership and password status before accessing it.
 fn check_live_element(element: &IUIAutomationElement, target: TargetBinding) -> Result<(), String> {
     // SAFETY: read-only UIA properties on the owner COM thread. No values read.

@@ -498,9 +498,10 @@ impl<T: Transport> Client<T> {
             if c.mode.is_some_and(|mode| mode != Mode::Guide) {
                 return Err("guide mode mismatch".into());
             }
-            let mapping = c.frame_seq.or(c.seq).and_then(|seq| {
-                self.frames.iter().find(|(s, _)| *s == seq).map(|(_, m)| *m)
-            });
+            let mapping = c
+                .frame_seq
+                .or(c.seq)
+                .and_then(|seq| self.frames.iter().find(|(s, _)| *s == seq).map(|(_, m)| *m));
             match crate::guide::mark(&c.line, mapping)? {
                 Some(crate::guide::Mark::Clear) => return Ok(json!({"via":"guide-preview","guide_clear":true})),
                 Some(crate::guide::Mark::Rect(rect)) => {

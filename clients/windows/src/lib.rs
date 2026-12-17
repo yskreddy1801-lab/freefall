@@ -43,11 +43,11 @@ pub mod hooks;
 pub mod keys;
 pub mod live_preview;
 pub mod live_window;
-pub mod private_drive;
 #[cfg(windows)]
 pub mod owned_brain;
 #[cfg(windows)]
 pub mod private_apps;
+pub mod private_drive;
 pub mod uia;
 pub mod voice_preview;
 pub mod winlist;

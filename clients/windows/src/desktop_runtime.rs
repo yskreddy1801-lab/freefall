@@ -228,7 +228,15 @@ pub fn start_cloud_background(
     if capture != CaptureDecision::Approved || actions != CaptureDecision::Approved {
         return Err("both private sharing and background actions require approval".into());
     }
-    start_cloud_mode(python, provider, capture, Some(app.scope()?), true, false, Mode::Background)
+    start_cloud_mode(
+        python,
+        provider,
+        capture,
+        Some(app.scope()?),
+        true,
+        false,
+        Mode::Background,
+    )
 }
 
 fn start_cloud(
@@ -239,7 +247,15 @@ fn start_cloud(
     capture: bool,
     launch_only: bool,
 ) -> Result<DesktopWorker, String> {
-    start_cloud_mode(python, provider, decision, private_scope, capture, launch_only, Mode::DryRun)
+    start_cloud_mode(
+        python,
+        provider,
+        decision,
+        private_scope,
+        capture,
+        launch_only,
+        Mode::DryRun,
+    )
 }
 
 /// Read-only visual guidance for the primary display.
@@ -339,7 +355,9 @@ fn start_cloud_mode(
                     win::ax::WinAx::new()?
                 });
                 backends.input = if mode == Mode::Drive {
-                    Box::new(win::input::PrivateDriveInput::new(scope.binding().ok_or("private target required")?))
+                    Box::new(win::input::PrivateDriveInput::new(
+                        scope.binding().ok_or("private target required")?,
+                    ))
                 } else {
                     Box::new(ElementOnlyInput)
                 };
@@ -354,11 +372,16 @@ fn start_cloud_mode(
         }
         let session = match mode {
             Mode::Background => DesktopSession::start_background(
-                transport, backends, scope, decision, CaptureDecision::Approved, monitor,
+                transport,
+                backends,
+                scope,
+                decision,
+                CaptureDecision::Approved,
+                monitor,
             )?,
-            Mode::Drive => DesktopSession::start_drive(
-                transport, backends, scope, decision, CaptureDecision::Approved, monitor,
-            )?,
+            Mode::Drive => {
+                DesktopSession::start_drive(transport, backends, scope, decision, CaptureDecision::Approved, monitor)?
+            }
             _ => DesktopSession::start(transport, backends, mode, scope, decision, monitor)?,
         };
         Ok((session, apartment))

@@ -20,21 +20,42 @@ pub fn validate(events: &[PlannedEvent]) -> Result<(), String> {
     match events {
         [MouseMove { .. }] | [MouseMove { .. }, Scroll { .. }] => Ok(()),
         [MouseMove { .. }, clicks @ ..] if !clicks.is_empty() && clicks.len() % 2 == 0 => {
-            if clicks.chunks_exact(2).all(|pair| matches!(
-                pair,
-                [MouseDown { button: down }, MouseUp { button: up }] if down == up
-            )) {
+            if clicks.chunks_exact(2).all(|pair| {
+                matches!(
+                    pair,
+                    [MouseDown { button: down }, MouseUp { button: up }] if down == up
+                )
+            }) {
                 Ok(())
             } else {
                 Err("private Drive refuses drag or retained mouse holds".into())
             }
         }
-        [Unicode { text }] if !text.is_empty() && text.chars().count() <= 2000
-            && !text.chars().any(char::is_control) => Ok(()),
-        [KeyDown { key }, KeyUp { key: up }] if key == up && matches!(
-            key.as_str(), "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown"
-                | "backspace" | "delete" | "tab" | "escape"
-        ) => Ok(()),
+        [Unicode { text }]
+            if !text.is_empty() && text.chars().count() <= 2000 && !text.chars().any(char::is_control) =>
+        {
+            Ok(())
+        }
+        [KeyDown { key }, KeyUp { key: up }]
+            if key == up
+                && matches!(
+                    key.as_str(),
+                    "left"
+                        | "right"
+                        | "up"
+                        | "down"
+                        | "home"
+                        | "end"
+                        | "pageup"
+                        | "pagedown"
+                        | "backspace"
+                        | "delete"
+                        | "tab"
+                        | "escape"
+                ) =>
+        {
+            Ok(())
+        }
         _ => Err("private Drive refuses chords, global shortcuts, holds, and control text".into()),
     }
 }

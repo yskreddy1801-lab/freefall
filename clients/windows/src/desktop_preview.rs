@@ -324,7 +324,9 @@ impl Preview {
         if self.phase != Phase::Ready || !self.guide {
             return None;
         }
-        self.guide_rect.filter(|(_, expires)| Instant::now() < *expires).map(|(rect, _)| rect)
+        self.guide_rect
+            .filter(|(_, expires)| Instant::now() < *expires)
+            .map(|(rect, _)| rect)
     }
 
     pub fn clear_guide(&mut self) {

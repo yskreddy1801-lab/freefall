@@ -314,7 +314,6 @@ impl WinInput {
     }
 }
 
-
 /// Product Drive policy: private process, foreground, one discrete batch.
 /// The legacy input backend remains available for its existing diagnostics.
 pub struct PrivateDriveInput {
@@ -324,7 +323,10 @@ pub struct PrivateDriveInput {
 
 impl PrivateDriveInput {
     pub fn new(target: TargetBinding) -> Self {
-        Self { inner: WinInput::default(), target }
+        Self {
+            inner: WinInput::default(),
+            target,
+        }
     }
 }
 

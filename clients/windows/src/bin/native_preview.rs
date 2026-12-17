@@ -13,7 +13,8 @@ fn main() {
     let background = args.first().is_some_and(|arg| arg == "--cloud-vault-background");
     let guide = args.first().is_some_and(|arg| arg == "--cloud-vault-guide");
     let drive = args.first().is_some_and(|arg| arg == "--cloud-vault-drive");
-    let private = drive || background
+    let private = drive
+        || background
         || args
             .first()
             .is_some_and(|arg| arg == "--offline-private" || arg == "--cloud-vault-private");
@@ -94,8 +95,8 @@ mod app {
         GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW, IDYES, IsDialogMessageW, KillTimer, LoadCursorW,
         MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
         SendMessageW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE,
-        WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU,
-        WS_TABSTOP, WS_VISIBLE,
+        WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX,
+        WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
 
@@ -244,8 +245,20 @@ mod app {
             };
             (status, ui.hud, ui.ptt_until.is_some(), ptt_available(ui))
         });
-        set_text(hwnd, HUD_TOGGLE, if enabled { "Hide companion" } else { "Show companion" });
-        set_text(hwnd, ARM_PTT, if armed { "Disarm push-to-talk" } else { "Arm Ctrl+Alt+Space" });
+        set_text(
+            hwnd,
+            HUD_TOGGLE,
+            if enabled { "Hide companion" } else { "Show companion" },
+        );
+        set_text(
+            hwnd,
+            ARM_PTT,
+            if armed {
+                "Disarm push-to-talk"
+            } else {
+                "Arm Ctrl+Alt+Space"
+            },
+        );
         enable(hwnd, ARM_PTT, armed || arm_allowed);
         if HUD.with_borrow_mut(|hud_window| hud_window.update(hud)).is_err() {
             UI.with_borrow_mut(|ui| ui.hud = false);
@@ -254,7 +267,11 @@ mod app {
         enable(hwnd, CLEAR_GUIDE, mark.is_some());
         if GUIDE_OVERLAY.with_borrow_mut(|overlay| overlay.update(mark)).is_err() {
             UI.with_borrow_mut(|ui| ui.preview.clear_guide());
-            set_text(hwnd, STATUS, "Guide overlay unavailable; textual advice remains available.");
+            set_text(
+                hwnd,
+                STATUS,
+                "Guide overlay unavailable; textual advice remains available.",
+            );
         }
     }
 
@@ -276,14 +293,21 @@ mod app {
     }
 
     fn ptt_available(ui: &Ui) -> bool {
-        !ui.closing && !ui.prompting && ui.preview.phase == Phase::Ready && !ui.preview.busy
-            && !ui.voice.is_busy() && !ui.speech.is_busy() && ui.offline_python.is_some()
+        !ui.closing
+            && !ui.prompting
+            && ui.preview.phase == Phase::Ready
+            && !ui.preview.busy
+            && !ui.voice.is_busy()
+            && !ui.speech.is_busy()
+            && ui.offline_python.is_some()
     }
 
     fn chord_down() -> bool {
         // SAFETY: inspect only the three keys in the user-approved shortcut.
         unsafe {
-            [VK_CONTROL, VK_MENU, VK_SPACE].into_iter().all(|key| GetAsyncKeyState(i32::from(key.0)) < 0)
+            [VK_CONTROL, VK_MENU, VK_SPACE]
+                .into_iter()
+                .all(|key| GetAsyncKeyState(i32::from(key.0)) < 0)
         }
     }
 
@@ -320,7 +344,9 @@ mod app {
         let approved = unsafe {
             MessageBoxW(
                 Some(hwnd),
-                w!("Arm one local recording for the next 60 seconds? Hold Ctrl+Alt+Space, then release (maximum 15 seconds). Audio stays local; transcription and Send require separate approval. Disarm, Stop or Close cancels."),
+                w!(
+                    "Arm one local recording for the next 60 seconds? Hold Ctrl+Alt+Space, then release (maximum 15 seconds). Audio stays local; transcription and Send require separate approval. Disarm, Stop or Close cancels."
+                ),
                 w!("Freefall global push-to-talk consent"),
                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
             ) == IDYES
@@ -331,8 +357,14 @@ mod app {
         }
         // SAFETY: system-managed shortcut, no keyboard hook or arbitrary key logging.
         unsafe {
-            RegisterHotKey(Some(hwnd), HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, u32::from(VK_SPACE.0))
-        }.map_err(|_| "Ctrl+Alt+Space is unavailable")?;
+            RegisterHotKey(
+                Some(hwnd),
+                HOTKEY_ID,
+                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                u32::from(VK_SPACE.0),
+            )
+        }
+        .map_err(|_| "Ctrl+Alt+Space is unavailable")?;
         UI.with_borrow_mut(|ui| {
             ui.ptt_until = Some(Instant::now() + Duration::from_secs(60));
             ui.preview.status = "Armed for one local recording. Hold Ctrl+Alt+Space.".into();
@@ -360,7 +392,9 @@ mod app {
 
     fn ptt_tick(hwnd: HWND) {
         let (cancel, finish) = UI.with_borrow(|ui| {
-            let Some(until) = ui.ptt_until else { return (false, false); };
+            let Some(until) = ui.ptt_until else {
+                return (false, false);
+            };
             (
                 ui.closing || ui.preview.phase != Phase::Ready || (!ui.ptt_holding && Instant::now() >= until),
                 ui.ptt_holding && (!chord_down() || !ui.speech.is_busy()),
@@ -668,7 +702,8 @@ mod app {
             }
             SEND => request(hwnd).and_then(|text| {
                 UI.with_borrow_mut(|ui| {
-                    if ui.closing || ui.prompting || ui.ptt_until.is_some() || ui.voice.is_busy() || ui.speech.is_busy() {
+                    if ui.closing || ui.prompting || ui.ptt_until.is_some() || ui.voice.is_busy() || ui.speech.is_busy()
+                    {
                         return Err("request unavailable during consent or narration".into());
                     }
                     ui.preview.submit(text)
@@ -1032,12 +1067,20 @@ mod app {
                 )?;
             }
             child(
-                hwnd, w!("BUTTON"), w!("Show companion"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
-                HUD_TOGGLE, [16, 402, 170, 28],
+                hwnd,
+                w!("BUTTON"),
+                w!("Show companion"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                HUD_TOGGLE,
+                [16, 402, 170, 28],
             )?;
             child(
-                hwnd, w!("BUTTON"), w!("Arm Ctrl+Alt+Space"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
-                ARM_PTT, [198, 402, 220, 28],
+                hwnd,
+                w!("BUTTON"),
+                w!("Arm Ctrl+Alt+Space"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                ARM_PTT,
+                [198, 402, 220, 28],
             )?;
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 150, None) == 0 {

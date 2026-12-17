@@ -2,9 +2,9 @@
 
 use windows::Win32::Foundation::{COLORREF, HWND};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, LWA_ALPHA, SW_SHOWNOACTIVATE, SetLayeredWindowAttributes,
-    SetWindowDisplayAffinity, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WINDOW_STYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DestroyWindow, LWA_ALPHA, SW_SHOWNOACTIVATE, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
+    ShowWindow, WDA_EXCLUDEFROMCAPTURE, WINDOW_STYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
 
@@ -35,12 +35,7 @@ impl GuideOverlay {
             return Err("invalid Guide overlay size".into());
         }
         let t = 4.min(w).min(h);
-        for [left, top, width, height] in [
-            [x, y, w, t],
-            [x, y + h - t, w, t],
-            [x, y, t, h],
-            [x + w - t, y, t, h],
-        ] {
+        for [left, top, width, height] in [[x, y, w, t], [x, y + h - t, w, t], [x, y, t, h], [x + w - t, y, t, h]] {
             // SAFETY: built-in STATIC class with SS_WHITERECT; no activation,
             // no input ownership, no model-controlled text or window styles.
             let result = unsafe {

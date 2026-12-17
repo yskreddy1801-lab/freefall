@@ -167,7 +167,10 @@ impl BrainProcess {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         if fixture && screen {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "fixture screen sharing forbidden"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "fixture screen sharing forbidden",
+            ));
         }
         if fixture {
             command.arg("--fixture");
@@ -227,7 +230,10 @@ impl BrainProcess {
             }
             Mode::Guide => {
                 if private_app.is_some() {
-                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "guide requires full display"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "guide requires full display",
+                    ));
                 }
                 command.arg("--guide");
             }

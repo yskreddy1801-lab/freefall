@@ -76,7 +76,11 @@ pub fn run_cloud_device(
         python,
         microphone,
         speaker,
-        Route::Realtime(provider, false, screen == crate::desktop_session::CaptureDecision::Approved),
+        Route::Realtime(
+            provider,
+            false,
+            screen == crate::desktop_session::CaptureDecision::Approved,
+        ),
         cancelled,
         update,
         |stop, emit| {

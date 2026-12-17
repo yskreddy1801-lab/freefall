@@ -216,14 +216,17 @@ mod app {
             ui.prompting = false;
             if mic && speaker && screen_approved && !ui.revoked && !ui.closing && foreground {
                 let result = if let Some(provider) = provider {
-                    ui.session
-                        .start_cloud(
-                            python,
-                            provider,
-                            AudioConsent::Approved,
-                            AudioConsent::Approved,
-                            if screen { CaptureDecision::Approved } else { CaptureDecision::Denied },
-                        )
+                    ui.session.start_cloud(
+                        python,
+                        provider,
+                        AudioConsent::Approved,
+                        AudioConsent::Approved,
+                        if screen {
+                            CaptureDecision::Approved
+                        } else {
+                            CaptureDecision::Denied
+                        },
+                    )
                 } else {
                     ui.session
                         .start(python, device, AudioConsent::Approved, AudioConsent::Approved)
@@ -295,12 +298,7 @@ mod app {
         }
     }
 
-    pub fn run(
-        python: PathBuf,
-        local_device: bool,
-        cloud: Option<String>,
-        screen: bool,
-    ) -> windows::core::Result<()> {
+    pub fn run(python: PathBuf, local_device: bool, cloud: Option<String>, screen: bool) -> windows::core::Result<()> {
         let external = cloud.is_some();
         UI.with_borrow_mut(|ui| {
             ui.python = python;
