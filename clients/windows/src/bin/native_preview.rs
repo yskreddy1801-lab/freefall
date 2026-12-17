@@ -221,7 +221,13 @@ mod app {
 
     fn speak_response(hwnd: HWND) -> Result<(), String> {
         let snapshot = UI.with_borrow_mut(|ui| {
-            if ui.closing || ui.prompting || ui.voice.is_busy() || ui.speech.is_busy() || ui.preview.phase != Phase::Ready || ui.preview.busy {
+            if ui.closing
+                || ui.prompting
+                || ui.voice.is_busy()
+                || ui.speech.is_busy()
+                || ui.preview.phase != Phase::Ready
+                || ui.preview.busy
+            {
                 return Err("response narration unavailable".to_owned());
             }
             let text = approved_text(AudioConsent::Approved, &ui.preview.reply)?;
@@ -486,22 +492,30 @@ mod app {
                     let transcribing = ui.speech.phase == SpeechPhase::Transcribing;
                     ui.speech.poll();
                     let draft = if transcribing && ui.speech.phase == SpeechPhase::Recorded {
-                        let text = std::mem::take(&mut ui.speech.transcript);
+                        let draft = ui.speech.take_transcript();
                         ui.speech.stop();
-                        if text.trim().is_empty() {
-                            ui.preview.status = "No speech heard. Record again.".into();
-                            None
+                        ui.preview.status = if draft.is_some() {
+                            "Local transcript ready. Review before Send."
                         } else {
-                            ui.preview.status = "Local transcript ready. Review before Send.".into();
-                            Some(text)
+                            "No speech heard. Record again."
                         }
+                        .into();
+                        draft
                     } else {
+                        if ui.speech.phase == SpeechPhase::Faulted {
+                            ui.preview.status = ui.speech.status.into();
+                            ui.speech.stop();
+                        }
                         None
                     };
                     if ui.voice.poll().is_some_and(|result| result.is_err()) && ui.preview.phase == Phase::Ready {
                         ui.preview.status = "System voice unavailable or playback failed.".into();
                     }
-                    let close = ui.closing && !ui.prompting && !ui.preview.is_open() && !ui.voice.is_busy() && !ui.speech.is_busy();
+                    let close = ui.closing
+                        && !ui.prompting
+                        && !ui.preview.is_open()
+                        && !ui.voice.is_busy()
+                        && !ui.speech.is_busy();
                     (close, draft)
                 });
                 if let Some(text) = draft {
