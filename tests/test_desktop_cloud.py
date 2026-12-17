@@ -160,3 +160,62 @@ def test_private_frame_requires_matching_metadata():
         check("ax.elements", {"elements": [{"value": "secret"}]})
     with pytest.raises(ValueError):
         frames.accept(frame)
+
+
+def test_background_requires_exact_mode_backend_and_private_app():
+    data = {
+        "mode": "background",
+        "modes": ["dry-run", "background"],
+        "platform": "windows",
+        "input_backend": "win32-uia-only",
+        "displays": [{"id": 1}],
+        "target_app": "fixture.exe",
+    }
+
+    def create(**updates):
+        return session_data(
+            json.dumps({"type": "session.create", "data": data | updates}),
+            private_app="fixture.exe",
+            background=True,
+        )
+
+    assert create()["capabilities"] == ["ax.query", "ax.elements"]
+    assert create()["mode"] == "background"
+    for updates in [
+        {"mode": "drive"},
+        {"modes": ["dry-run", "background", "drive"]},
+        {"drive_consent": True},
+        {"input_backend": "win32"},
+        {"target_app": "other.exe"},
+        {"capture": "screen"},
+    ]:
+        with pytest.raises(ValueError):
+            create(**updates)
+    with pytest.raises(ValueError):
+        session_data(json.dumps({"type": "session.create", "data": data}), private_app="fixture.exe")
+    with pytest.raises(ValueError):
+        session_data(json.dumps({"type": "session.create", "data": data}), background=True)
+
+
+def test_background_accessibility_and_confirmations_are_mode_bound():
+    def check(kind, data, *, background=True):
+        return checked_message(
+            json.dumps({"type": kind, "data": data}), private_app="fixture.exe", background=background
+        )
+
+    assert check("ax.elements", {"elements": [{"title": "fixture"}]})
+    assert check("ax.result", {"app": "fixture.exe", "elements": []})
+    assert check("confirm.reply", {"confirm_id": "test", "approved": False})
+    for kind, data in [
+        ("ax.result", {"app": "other.exe", "elements": []}),
+        ("ax.elements", {"elements": [{}] * 1001}),
+        ("confirm.reply", {"confirm_id": "test", "approved": True}),
+        ("confirm.reply", {"confirm_id": "test"}),
+        ("live.start", {}),
+    ]:
+        with pytest.raises(ValueError):
+            check(kind, data)
+    with pytest.raises(ValueError):
+        check("ax.elements", {"elements": [{"title": "fixture"}]}, background=False)
+    with pytest.raises(ValueError):
+        check("confirm.reply", {"confirm_id": "test", "approved": False}, background=False)
