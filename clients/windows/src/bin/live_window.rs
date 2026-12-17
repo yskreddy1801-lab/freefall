@@ -1,4 +1,4 @@
-//! Native Live window. Explicit audio-only cloud mode; no screen sharing.
+//! Native Live window. Audio and primary-display sharing require separate approval.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(not(windows))]
@@ -10,9 +10,10 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let screen = args.first().is_some_and(|flag| flag == "--cloud-vault-screen");
     let (python, local_device, cloud) = match args.as_slice() {
         [flag, python] if flag == "--fixture" || flag == "--local-device" => (python, flag == "--local-device", None),
-        [flag, python, model] if flag == "--cloud-vault" => {
+        [flag, python, model] if flag == "--cloud-vault" || flag == "--cloud-vault-screen" => {
             let Some(model) = model.to_str() else {
                 std::process::exit(2);
             };
@@ -24,7 +25,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: freefall-live-window --fixture | --local-device ABSOLUTE_PYTHON | --cloud-vault ABSOLUTE_PYTHON openai-realtime:MODEL"
+                "usage: freefall-live-window --fixture | --local-device ABSOLUTE_PYTHON | --cloud-vault | --cloud-vault-screen ABSOLUTE_PYTHON openai-realtime:MODEL"
             );
             std::process::exit(2);
         }
@@ -34,7 +35,7 @@ fn main() {
         eprintln!("absolute trusted Python executable required");
         std::process::exit(2);
     }
-    if let Err(error) = app::run(python, local_device, cloud) {
+    if let Err(error) = app::run(python, local_device, cloud, screen) {
         eprintln!("local Live window: {error}");
         std::process::exit(1);
     }
@@ -47,6 +48,7 @@ mod app {
 
     use freefall_windows::audio::AudioConsent;
     use freefall_windows::desktop_provider::PreparedProvider;
+    use freefall_windows::desktop_session::CaptureDecision;
     use freefall_windows::live_window::LiveWindow;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
@@ -73,6 +75,7 @@ mod app {
         python: PathBuf,
         local_device: bool,
         cloud: Option<String>,
+        screen: bool,
         prompting: bool,
         revoked: bool,
         closing: bool,
@@ -139,9 +142,9 @@ mod app {
             }
             ui.prompting = true;
             ui.revoked = false;
-            Some((ui.python.clone(), ui.local_device, ui.cloud.clone()))
+            Some((ui.python.clone(), ui.local_device, ui.cloud.clone(), ui.screen))
         });
-        let Some((python, device, cloud)) = selection else {
+        let Some((python, device, cloud, screen)) = selection else {
             return;
         };
         render(hwnd);
@@ -198,13 +201,29 @@ mod app {
                         )
                     },
                 ));
+        let screen_approved = !screen
+            || (mic
+                && speaker
+                && UI.with_borrow(|ui| !ui.revoked && !ui.closing)
+                && approval(
+                    hwnd,
+                    w!(
+                        "Also share the ENTIRE primary display with OpenAI every five seconds for this Live session? Visible sensitive information may be transmitted and billed. No computer actions. Previously sent data cannot be recalled. Stop or leave this window to cancel. Approve screen sharing?"
+                    ),
+                ));
         let foreground = unsafe { GetForegroundWindow() } == hwnd;
         UI.with_borrow_mut(|ui| {
             ui.prompting = false;
-            if mic && speaker && !ui.revoked && !ui.closing && foreground {
+            if mic && speaker && screen_approved && !ui.revoked && !ui.closing && foreground {
                 let result = if let Some(provider) = provider {
                     ui.session
-                        .start_cloud(python, provider, AudioConsent::Approved, AudioConsent::Approved)
+                        .start_cloud(
+                            python,
+                            provider,
+                            AudioConsent::Approved,
+                            AudioConsent::Approved,
+                            if screen { CaptureDecision::Approved } else { CaptureDecision::Denied },
+                        )
                 } else {
                     ui.session
                         .start(python, device, AudioConsent::Approved, AudioConsent::Approved)
@@ -276,12 +295,18 @@ mod app {
         }
     }
 
-    pub fn run(python: PathBuf, local_device: bool, cloud: Option<String>) -> windows::core::Result<()> {
+    pub fn run(
+        python: PathBuf,
+        local_device: bool,
+        cloud: Option<String>,
+        screen: bool,
+    ) -> windows::core::Result<()> {
         let external = cloud.is_some();
         UI.with_borrow_mut(|ui| {
             ui.python = python;
             ui.local_device = local_device;
             ui.cloud = cloud;
+            ui.screen = screen;
         });
         // SAFETY: all windows and controls are owned by this UI thread.
         unsafe {
@@ -299,7 +324,9 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                if external {
+                if screen {
+                    w!("Freefall — OpenAI Realtime voice and screen")
+                } else if external {
                     w!("Freefall — OpenAI Realtime audio only")
                 } else {
                     w!("Freefall — local Live diagnostic")
@@ -317,7 +344,9 @@ mod app {
             for (class, text, id, x, y, width, height, style) in [
                 (
                     w!("STATIC"),
-                    if external {
+                    if screen {
+                        w!("EXTERNAL AUDIO + PRIMARY DISPLAY — no computer actions")
+                    } else if external {
                         w!("EXTERNAL AUDIO — OpenAI Realtime; no screen or tools")
                     } else if local_device {
                         w!("LOCAL DEVICE TEST — microphone + quiet synthetic tones")
