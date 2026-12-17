@@ -92,8 +92,12 @@ def test_screen_packets_rejected_in_audio_only_mode():
     async def packets():
         yield HEADER.pack(1, 5.0, 1) + b"not audio"
 
+    class Backend:
+        async def send_audio(self, *_):
+            pytest.fail("screen packet reached audio backend")
+
     async def scenario():
         with pytest.raises(ValueError):
-            await input_pump(packets(), object(), "openai-realtime:test-model")
+            await input_pump(packets(), Backend(), "openai-realtime:test-model")
 
     asyncio.run(scenario())
