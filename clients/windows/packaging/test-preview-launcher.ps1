@@ -28,6 +28,7 @@ Assert-Plan "LocalDuplex" "freefall-live-window.exe" "--local-device"
 Assert-Plan "CloudSynthetic" "freefall-native-preview.exe" "--cloud-vault-synthetic" "openai:test-model"
 Assert-Plan "CloudCapture" "freefall-native-preview.exe" "--cloud-vault-capture" "openai:test-model"
 Assert-Plan "CloudPrivate" "freefall-native-preview.exe" "--cloud-vault-private" "openrouter:vendor/model:free"
+Assert-Plan "CloudBackground" "freefall-native-preview.exe" "--cloud-vault-background" "openai:test-model"
 Assert-Plan "CloudLive" "freefall-live-window.exe" "--cloud-vault" "openai-realtime:test-model"
 foreach ($Bad in @("openai:test-model", "openai-realtime:../bad", "openai-realtime:model?x", "gemini-live:model", "openai-realtime:model;whoami", "")) {
   $Rejected = $false
@@ -39,4 +40,4 @@ $Rejected = $false
 try { & $Launcher -Mode Simulated -Provider "openai:test-model" -PlanOnly | Out-Null }
 catch { $Rejected = $true }
 if (-not $Rejected) { throw "Offline mode accepted cloud provider" }
-Write-Host "11 launch plans and 7 negative cases passed; no devices accessed."
+Write-Host "12 launch plans and 7 negative cases passed; no devices accessed."
