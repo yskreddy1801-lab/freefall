@@ -2,7 +2,7 @@
 # No key is accepted here; cloud applications use Windows Credential Manager.
 [CmdletBinding()]
 param(
-  [ValidateSet("Simulated", "OfflineBrain", "OfflineCapture", "OfflinePrivate", "LocalAudio", "LocalSpeech", "LocalDuplex", "CloudSynthetic", "CloudCapture", "CloudPrivate", "CloudLive")]
+  [ValidateSet("Simulated", "OfflineBrain", "OfflineCapture", "OfflinePrivate", "LocalAudio", "LocalSpeech", "LocalDuplex", "CloudSynthetic", "CloudCapture", "CloudPrivate", "CloudBackground", "CloudLive")]
   [string] $Mode = "Simulated",
   [string] $Python,
   [string] $Provider,
@@ -11,7 +11,7 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $Bin = Join-Path $PSScriptRoot "bin"
-$Cloud = $Mode -in @("CloudSynthetic", "CloudCapture", "CloudPrivate", "CloudLive")
+$Cloud = $Mode -in @("CloudSynthetic", "CloudCapture", "CloudPrivate", "CloudBackground", "CloudLive")
 if ($Cloud) {
   if ($Mode -eq "CloudLive") {
     if ($Provider -cnotmatch '\Aopenai-realtime:[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z' -or $Provider.Contains("..")) {
@@ -43,6 +43,7 @@ switch ($Mode) {
   "CloudSynthetic" { $LaunchArgs = @("--cloud-vault-synthetic", $Python, $Provider) }
   "CloudCapture" { $LaunchArgs = @("--cloud-vault-capture", $Python, $Provider) }
   "CloudPrivate" { $LaunchArgs = @("--cloud-vault-private", $Python, $Provider) }
+  "CloudBackground" { $LaunchArgs = @("--cloud-vault-background", $Python, $Provider) }
   "CloudLive" { $Binary = "freefall-live-window.exe"; $LaunchArgs = @("--cloud-vault", $Python, $Provider) }
 }
 $Exe = Join-Path $Bin $Binary
