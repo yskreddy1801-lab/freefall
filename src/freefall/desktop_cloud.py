@@ -204,10 +204,19 @@ async def read_only_answer(provider, frame, text, max_tokens):
 class DesktopSession(Session):
     async def call(self, op, **args):
         # MCP cannot change the approved app, provider or mode.
-        if not getattr(self, "mcp_enabled", False) or not self.private_capture or self.mode not in ("dry-run", "background"):
+        if (
+            not getattr(self, "mcp_enabled", False)
+            or not self.private_capture
+            or self.mode not in ("dry-run", "background")
+        ):
             raise ValueError("private MCP session unavailable")
         if op == "session_status" and not args:
-            return {"mode": self.mode, "label": self.status, "task_id": self.current, "actions": self.mode == "background"}
+            return {
+                "mode": self.mode,
+                "label": self.status,
+                "task_id": self.current,
+                "actions": self.mode == "background",
+            }
         if op in ("observe", "tasks", "stop") and not args:
             return await super().call(op)
         if op == "task_status" and set(args) == {"id"} and type(args["id"]) is int and args["id"] > 0:
@@ -255,7 +264,18 @@ class DesktopSession(Session):
 
 
 class DesktopHub(Hub):
-    def __init__(self, cfg, token, *, launch_only=False, private_app=None, background=False, guide=False, drive=False, private_mcp=False):
+    def __init__(
+        self,
+        cfg,
+        token,
+        *,
+        launch_only=False,
+        private_app=None,
+        background=False,
+        guide=False,
+        drive=False,
+        private_mcp=False,
+    ):
         super().__init__(cfg, session_token=token)
         self.used = False
         self.launch_only = launch_only

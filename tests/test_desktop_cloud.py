@@ -315,13 +315,21 @@ def test_read_only_vision_sends_actual_jpeg_and_never_commands(monkeypatch, tmp_
 @pytest.mark.parametrize(
     "vendor,events,header",
     [
-        ("anthropic", [
-            {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hello"}},
-            {"type": "message_stop"},
-        ], "x-api-key"),
-        ("gemini", [
-            {"candidates": [{"content": {"parts": [{"text": "hello"}]}, "finishReason": "STOP"}]},
-        ], "x-goog-api-key"),
+        (
+            "anthropic",
+            [
+                {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hello"}},
+                {"type": "message_stop"},
+            ],
+            "x-api-key",
+        ),
+        (
+            "gemini",
+            [
+                {"candidates": [{"content": {"parts": [{"text": "hello"}]}, "finishReason": "STOP"}]},
+            ],
+            "x-goog-api-key",
+        ),
         ("ollama", [{"choices": [{"delta": {"content": "hello"}}]}, "[DONE]"], None),
     ],
 )
@@ -339,15 +347,17 @@ def test_new_vision_routes_use_correct_payload_and_credentials(monkeypatch, tmp_
         assert "authorization" not in request.headers
         return httpx.Response(
             200,
-            text="".join("data: " + (event if isinstance(event, str) else json.dumps(event)) + "\n\n" for event in events),
+            text="".join(
+                "data: " + (event if isinstance(event, str) else json.dumps(event)) + "\n\n" for event in events
+            ),
         )
 
     provider = DesktopCloudProvider(cfg.provider, cfg, transport=httpx.MockTransport(handler))
 
     async def collect():
-        return [token async for token in provider.stream(
-            [Message("user", "test")], images=[Frame(b"synthetic", 1, 1, 0)]
-        )]
+        return [
+            token async for token in provider.stream([Message("user", "test")], images=[Frame(b"synthetic", 1, 1, 0)])
+        ]
 
     assert asyncio.run(collect()) == ["hello"]
 
@@ -366,7 +376,8 @@ def test_mcp_task_policy_respects_explicit_session_approval(monkeypatch):
     session.mode = "background"
     session.mcp_enabled = True
     assert asyncio.run(session.call("run_task", text="Inspect the approved application")) == (
-        "run_task", {"text": "Inspect the approved application"}
+        "run_task",
+        {"text": "Inspect the approved application"},
     )
     for op, args in [
         ("set_mode", {"mode": "drive"}),

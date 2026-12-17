@@ -12,7 +12,10 @@ from freefall.providers import get_provider
         ("openai:gpt-test", "https://api.openai.com/v1/responses"),
         ("openrouter:vendor/model:free", "https://openrouter.ai/api/v1/chat/completions"),
         ("anthropic:claude-test", "https://api.anthropic.com/v1/messages"),
-        ("gemini:models/gemini-test", "https://generativelanguage.googleapis.com/v1beta/models/gemini-test:streamGenerateContent?alt=sse"),
+        (
+            "gemini:models/gemini-test",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-test:streamGenerateContent?alt=sse",
+        ),
         ("ollama:vision-test", "http://127.0.0.1:11434/v1/chat/completions"),
     ],
 )

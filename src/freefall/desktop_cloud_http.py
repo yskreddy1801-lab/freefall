@@ -77,9 +77,7 @@ class DesktopCloudProvider:
                 event_hooks={"request": [exact_destination]},
                 transport=self._transport,
             ) as client:
-                async with client.stream(
-                    "POST", route.endpoint, headers=headers, json=body
-                ) as response:
+                async with client.stream("POST", route.endpoint, headers=headers, json=body) as response:
                     self.timing.mark_headers()
                     if not response.is_success:
                         # Never reflect a gateway error body into logs or UI.
@@ -116,7 +114,9 @@ class DesktopCloudProvider:
                             if "error" in event:
                                 raise ProviderError("desktop provider rejected the request")
                             candidates = event.get("candidates") or []
-                            gemini_finished = gemini_finished or any(c.get("finishReason") == "STOP" for c in candidates)
+                            gemini_finished = gemini_finished or any(
+                                c.get("finishReason") == "STOP" for c in candidates
+                            )
                             deltas = [
                                 part.get("text")
                                 for candidate in candidates
