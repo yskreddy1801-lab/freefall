@@ -13,7 +13,7 @@ recordings in the test report.
 | Gate | Action | Expected result |
 | --- | --- | --- |
 | Installation | Install candidate; open Start menu shortcut; uninstall | No automatic capture or network; clean removal |
-| Launcher | Select all 16 modes; close each child before switching | Correct executable and exact arguments; one active child |
+| Launcher | Select all 17 modes; close each child before switching | Correct executable and exact arguments; one active child |
 | Credentials | Missing/wrong credential; malformed provider identifier | No provider request or credential exposure |
 | Simulation | Submit a request without Python or provider | Synthetic reply; no device or real input |
 | Private capture | Put another window over selected fixture; exit target | Other process excluded; capture stops on target exit |
@@ -39,7 +39,7 @@ and uninstall. MSI is unsigned; CI success does not replace user acceptance.
 Remaining limits: foreground loss cancels Live; real cloud providers require
 credentials and separately approved test data. Guide renders bounded rectangle, ellipse and arrow shapes,
 not full drawing parity. The status HUD is not the complete macOS animated
-companion. Native MCP supports private read-only attachment; acting MCP tools remain disabled. Installer signing and physical acceptance remain release gates.
+companion. Native MCP supports private read-only attachment and separately approved Background tasks; raw MCP actions remain disabled. Installer signing and physical acceptance remain release gates.
 
 
 ### Private MCP mode
@@ -64,3 +64,6 @@ In a private Background or Drive session, verify a sensitive action produces the
 
 ### Launcher preferences
 Save mode/model, close and reopen launcher, verify selection restored without automatically starting a session. Reset settings restores Simulation. Preferences are stored in `%LOCALAPPDATA%\\SaiVaAI\\preferences.json`; no keys, interpreter paths or approval state are saved.
+
+### Notification area
+With no active assistant, click Hide to tray. Confirm the launcher hides, the SaiVa AI tray icon appears, and clicking the icon restores the launcher without opening a capture session. Restart Explorer while hidden and verify the launcher restores. The tray action is disabled while a child assistant is active. Closing the restored launcher removes its icon.

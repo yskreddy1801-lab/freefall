@@ -241,7 +241,11 @@ mod app {
         set_text(hwnd, STATUS, &status);
         set_text(hwnd, REPLY, &reply);
         let confirmation = UI.with_borrow(|ui| ui.preview.confirmation().map(str::to_owned));
-        set_text(hwnd, CONFIRM_TEXT, confirmation.as_deref().unwrap_or("No action awaiting approval."));
+        set_text(
+            hwnd,
+            CONFIRM_TEXT,
+            confirmation.as_deref().unwrap_or("No action awaiting approval."),
+        );
         enable(hwnd, CONFIRM_YES, confirmation.is_some());
         enable(hwnd, CONFIRM_NO, confirmation.is_some());
         let (hud, enabled, armed, arm_allowed) = UI.with_borrow(|ui| {
@@ -1209,8 +1213,22 @@ mod app {
                 CONFIRM_TEXT,
                 [24, 580, 646, 48],
             )?;
-            child(hwnd, w!("BUTTON"), w!("Approve action"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32, CONFIRM_YES, [24, 632, 200, 34])?;
-            child(hwnd, w!("BUTTON"), w!("Reject action"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32, CONFIRM_NO, [236, 632, 200, 34])?;
+            child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Approve action"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                CONFIRM_YES,
+                [24, 632, 200, 34],
+            )?;
+            child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Reject action"),
+                WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                CONFIRM_NO,
+                [236, 632, 200, 34],
+            )?;
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 150, None) == 0 {
                 let error = windows::core::Error::from_thread();

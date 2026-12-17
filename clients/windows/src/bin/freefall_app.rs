@@ -28,6 +28,7 @@ mod app {
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    use windows::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW};
     use windows::Win32::UI::WindowsAndMessaging::{
         BN_CLICKED, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE, CBS_DROPDOWNLIST,
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, GetDlgItem, GetMessageW,
@@ -35,6 +36,10 @@ mod app {
         PostQuitMessage, RegisterClassW, SW_SHOW, SendMessageW, SetTimer, ShowWindow, TranslateMessage,
         WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION,
         WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IDI_APPLICATION, LoadIconW, RegisterWindowMessageW, SW_HIDE, SW_RESTORE, SetForegroundWindow, WM_APP,
+        WM_LBUTTONUP, WM_RBUTTONUP,
     };
     use windows::core::{PCWSTR, w};
 
@@ -48,11 +53,15 @@ mod app {
     const CREDENTIALS: i32 = 108;
     const SAVE_SETTINGS: i32 = 109;
     const RESET_SETTINGS: i32 = 110;
+    const TRAY: i32 = 111;
+    const TRAY_MESSAGE: u32 = WM_APP + 1;
 
     #[derive(Default)]
     struct State {
         child: Option<Child>,
         bin: PathBuf,
+        tray: bool,
+        taskbar_created: u32,
     }
 
     thread_local! {
@@ -100,6 +109,7 @@ mod app {
         }
         for (id, enabled) in [
             (MODE, !busy),
+            (TRAY, !busy),
             (SAVE_SETTINGS, !busy),
             (RESET_SETTINGS, !busy),
             (START, !busy && mode.is_some()),
@@ -115,13 +125,64 @@ mod app {
         }
     }
 
+    fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
+        NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: 1,
+            ..Default::default()
+        }
+    }
+
+    fn hide_to_tray(hwnd: HWND) -> Result<(), String> {
+        if STATE.with_borrow(|s| s.child.is_some() || s.tray) {
+            return Err("Close the assistant before hiding the launcher.".into());
+        }
+        let mut data = tray_data(hwnd);
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        data.uCallbackMessage = TRAY_MESSAGE;
+        // SAFETY: shared stock icon, owned launcher HWND and initialized notification data.
+        unsafe {
+            data.hIcon = LoadIconW(None, IDI_APPLICATION).map_err(|_| "tray icon unavailable")?;
+            for (slot, code) in data.szTip.iter_mut().zip("SaiVa AI — click to restore".encode_utf16()) {
+                *slot = code;
+            }
+            if !Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
+                return Err("Windows notification area unavailable.".into());
+            }
+            STATE.with_borrow_mut(|s| s.tray = true);
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+        Ok(())
+    }
+
+    fn remove_tray(hwnd: HWND) {
+        if STATE.with_borrow_mut(|s| std::mem::take(&mut s.tray)) {
+            // SAFETY: delete only the notification icon associated with our HWND.
+            let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &tray_data(hwnd)) };
+        }
+    }
+
+    fn restore_from_tray(hwnd: HWND) {
+        remove_tray(hwnd);
+        // SAFETY: restore the owned launcher; never start a session.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+
     fn save_settings(hwnd: HWND) -> Result<(), String> {
         let mode = selection(hwnd)?;
         let model = text(hwnd, PROVIDER)?;
         let preferences = Preferences::new(mode, model.trim())?;
         let path = app_settings::path().ok_or("settings directory unavailable")?;
         app_settings::save(&path, &preferences)?;
-        set_text(hwnd, STATUS, "Saved mode and model only. Capture, actions and audio always require fresh approval.");
+        set_text(
+            hwnd,
+            STATUS,
+            "Saved mode and model only. Capture, actions and audio always require fresh approval.",
+        );
         Ok(())
     }
 
@@ -143,7 +204,11 @@ mod app {
         let preferences = Preferences::default();
         app_settings::save(&path, &preferences)?;
         restore_settings(hwnd, &preferences);
-        set_text(hwnd, STATUS, "Settings reset. Existing Windows credentials were not changed.");
+        set_text(
+            hwnd,
+            STATUS,
+            "Settings reset. Existing Windows credentials were not changed.",
+        );
         Ok(())
     }
 
@@ -234,7 +299,23 @@ mod app {
     }
 
     extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if STATE.with_borrow(|s| s.taskbar_created != 0 && s.taskbar_created == msg) {
+            if STATE.with_borrow(|s| s.tray) {
+                restore_from_tray(hwnd);
+            }
+            return LRESULT(0);
+        }
         match msg {
+            TRAY_MESSAGE if matches!(lp.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP) => {
+                restore_from_tray(hwnd);
+                LRESULT(0)
+            }
+            WM_COMMAND if (wp.0 & 0xffff) as i32 == TRAY && ((wp.0 >> 16) & 0xffff) as u32 == BN_CLICKED => {
+                if let Err(error) = hide_to_tray(hwnd) {
+                    set_text(hwnd, STATUS, &error);
+                }
+                LRESULT(0)
+            }
             WM_COMMAND if (wp.0 & 0xffff) as i32 == SAVE_SETTINGS && ((wp.0 >> 16) & 0xffff) as u32 == BN_CLICKED => {
                 if let Err(error) = save_settings(hwnd) {
                     set_text(hwnd, STATUS, &error);
@@ -308,6 +389,7 @@ mod app {
                 LRESULT(0)
             }
             WM_DESTROY => {
+                remove_tray(hwnd);
                 unsafe {
                     let _ = KillTimer(Some(hwnd), 1);
                     PostQuitMessage(0);
@@ -369,6 +451,8 @@ mod app {
         STATE.with_borrow_mut(|s| s.bin = bin);
         // SAFETY: native controls and message loop on their owner thread.
         unsafe {
+            let taskbar_created = RegisterWindowMessageW(w!("TaskbarCreated"));
+            STATE.with_borrow_mut(|s| s.taskbar_created = taskbar_created);
             let instance = GetModuleHandleW(None).map_err(|e| e.to_string())?;
             let class = w!("FreefallApplicationLauncher");
             let wc = WNDCLASSW {
@@ -502,6 +586,14 @@ mod app {
                     RESET_SETTINGS,
                     WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                     [236, 395, 190, 32],
+                )?;
+                child(
+                    hwnd,
+                    w!("BUTTON"),
+                    w!("Hide to tray"),
+                    TRAY,
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                    [438, 395, 236, 32],
                 )?;
                 child(
                     hwnd,

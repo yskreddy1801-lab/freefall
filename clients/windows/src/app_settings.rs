@@ -68,13 +68,16 @@ impl Preferences {
 
 pub fn path() -> Option<PathBuf> {
     let root = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
-    root.is_absolute().then(|| root.join("SaiVaAI").join("preferences.json"))
+    root.is_absolute()
+        .then(|| root.join("SaiVaAI").join("preferences.json"))
 }
 
 pub fn load(path: &Path) -> Result<Preferences, String> {
     let file = std::fs::File::open(path).map_err(|_| "settings unavailable")?;
     let mut bytes = Vec::new();
-    file.take(MAX_SETTINGS_BYTES + 1).read_to_end(&mut bytes).map_err(|_| "cannot read settings")?;
+    file.take(MAX_SETTINGS_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "cannot read settings")?;
     Preferences::decode(&bytes)
 }
 
@@ -93,7 +96,9 @@ pub fn save(path: &Path, preferences: &Preferences) -> Result<(), String> {
             .write(true)
             .open(&tmp)
             .map_err(|_| "cannot create temporary settings")?;
-        file.write_all(&bytes).and_then(|_| file.sync_all()).map_err(|_| "cannot write settings")?;
+        file.write_all(&bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|_| "cannot write settings")?;
         drop(file);
         std::fs::rename(&tmp, path).map_err(|_| "cannot replace settings")
     })();
@@ -114,7 +119,10 @@ mod tests {
         assert_eq!(Preferences::decode(&bytes).unwrap(), preferences);
         assert!(Preferences::new(LaunchMode::CloudLive, "openai:test-model").is_err());
         assert!(Preferences::new(LaunchMode::CloudCapture, "openai:https://example.org").is_err());
-        assert_eq!(Preferences::new(LaunchMode::Simulated, "ignored").unwrap(), Preferences::default());
+        assert_eq!(
+            Preferences::new(LaunchMode::Simulated, "ignored").unwrap(),
+            Preferences::default()
+        );
         assert!(Preferences::decode(br#"{"version":1,"mode":"Simulated","provider":"","consent":true}"#).is_err());
         assert!(Preferences::decode(&vec![0; 4097]).is_err());
     }

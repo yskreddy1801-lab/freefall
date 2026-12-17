@@ -103,7 +103,15 @@ impl DesktopWorker {
                     // Declared after the guard so unwinding also releases
                     // the session's thread-affine resources before COM.
                     let mut session = session;
-                    let outcome = run(&mut session, &input, &decisions, &output, &stop_flag, &ready_flag, &worker_lease);
+                    let outcome = run(
+                        &mut session,
+                        &input,
+                        &decisions,
+                        &output,
+                        &stop_flag,
+                        &ready_flag,
+                        &worker_lease,
+                    );
                     ready_flag.store(false, Ordering::Release);
                     let cleanup = session.stop();
                     drop(session);
@@ -148,7 +156,9 @@ impl DesktopWorker {
             return Err("session not ready".into());
         }
         self.lease.check(false)?;
-        self.confirmations.try_send((id, approved)).map_err(|_| "confirmation unavailable".into())
+        self.confirmations
+            .try_send((id, approved))
+            .map_err(|_| "confirmation unavailable".into())
     }
 
     pub fn try_update(&self) -> Result<Option<DesktopUpdate>, String> {

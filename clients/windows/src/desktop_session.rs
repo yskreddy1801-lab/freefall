@@ -134,7 +134,10 @@ impl<T: Transport> DesktopSession<T> {
         if self.state != DesktopState::Connected {
             return Err("session is not connected".into());
         }
-        self.client.as_mut().ok_or("no session")?.answer_confirmation(id, approved)
+        self.client
+            .as_mut()
+            .ok_or("no session")?
+            .answer_confirmation(id, approved)
     }
 
     pub fn state(&self) -> DesktopState {

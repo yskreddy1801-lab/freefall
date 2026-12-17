@@ -154,7 +154,11 @@ impl<T: Transport> Client<T> {
     }
 
     fn expire_confirmation(&mut self) -> Result<(), String> {
-        if self.pending_confirm.as_ref().is_some_and(|(_, deadline)| Instant::now() >= *deadline) {
+        if self
+            .pending_confirm
+            .as_ref()
+            .is_some_and(|(_, deadline)| Instant::now() >= *deadline)
+        {
             let (id, _) = self.pending_confirm.take().expect("expired confirmation");
             self.send_confirmation(id, false)?;
         }
@@ -426,7 +430,11 @@ impl<T: Transport> Client<T> {
         let event = BrainEvent::parse(&text)?;
         self.handle(&event)?;
         if let BrainEvent::ConfirmRequest(request) = &event {
-            if !self.pending_confirm.as_ref().is_some_and(|(id, _)| id == &request.confirm_id) {
+            if !self
+                .pending_confirm
+                .as_ref()
+                .is_some_and(|(id, _)| id == &request.confirm_id)
+            {
                 return Ok(None);
             }
         }
@@ -476,7 +484,8 @@ impl<T: Transport> Client<T> {
                     let deadline = Instant::now() + Duration::from_secs_f64(r.countdown_s.min(55.0));
                     self.pending_confirm = Some((r.confirm_id.clone(), deadline));
                 } else {
-                    let approved = !self.interactive_confirm && self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                    let approved =
+                        !self.interactive_confirm && self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
                     self.send_confirmation(r.confirm_id.clone(), approved)?;
                 }
             }
@@ -832,7 +841,10 @@ mod interactive_confirmation_tests {
         client.stop().unwrap();
         assert!(client.pending_confirm.is_none());
         client.answer_confirmation("third", true).unwrap();
-        assert!(matches!(peer.recv(Duration::from_millis(100)).unwrap(), Some(Incoming::Text(_))));
+        assert!(matches!(
+            peer.recv(Duration::from_millis(100)).unwrap(),
+            Some(Incoming::Text(_))
+        ));
         assert!(peer.recv(Duration::from_millis(1)).unwrap().is_none());
     }
 }

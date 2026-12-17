@@ -373,12 +373,18 @@ impl Preview {
     }
 
     pub fn confirmation(&self) -> Option<&str> {
-        self.confirmation.as_ref().filter(|(_, _, deadline)| Instant::now() < *deadline).map(|(_, summary, _)| summary.as_str())
+        self.confirmation
+            .as_ref()
+            .filter(|(_, _, deadline)| Instant::now() < *deadline)
+            .map(|(_, summary, _)| summary.as_str())
     }
 
     pub fn answer_confirmation(&mut self, approved: bool) -> Result<(), String> {
         let (id, _, deadline) = self.confirmation.take().ok_or("no pending confirmation")?;
-        self.worker.as_ref().ok_or("no session")?.answer_confirmation(id, approved && Instant::now() < deadline)
+        self.worker
+            .as_ref()
+            .ok_or("no session")?
+            .answer_confirmation(id, approved && Instant::now() < deadline)
     }
 
     pub fn submit(&mut self, text: String) -> Result<(), String> {
@@ -423,7 +429,11 @@ impl Preview {
     }
 
     pub fn poll(&mut self) {
-        if self.confirmation.as_ref().is_some_and(|(_, _, deadline)| Instant::now() >= *deadline) {
+        if self
+            .confirmation
+            .as_ref()
+            .is_some_and(|(_, _, deadline)| Instant::now() >= *deadline)
+        {
             self.confirmation = None;
         }
         let Some(worker) = self.worker.as_mut() else {
@@ -472,9 +482,15 @@ impl Preview {
                 }
             }
             match update.event {
-                Some(BrainEvent::ConfirmRequest(r)) if self.cloud_private && r.countdown_s.is_finite() && r.countdown_s > 0.0 => {
+                Some(BrainEvent::ConfirmRequest(r))
+                    if self.cloud_private && r.countdown_s.is_finite() && r.countdown_s > 0.0 =>
+                {
                     if self.confirmation.is_none() {
-                        self.confirmation = Some((r.confirm_id, r.summary, Instant::now() + Duration::from_secs_f64(r.countdown_s.min(50.0))));
+                        self.confirmation = Some((
+                            r.confirm_id,
+                            r.summary,
+                            Instant::now() + Duration::from_secs_f64(r.countdown_s.min(50.0)),
+                        ));
                     }
                 }
                 Some(BrainEvent::Say(say)) => {
