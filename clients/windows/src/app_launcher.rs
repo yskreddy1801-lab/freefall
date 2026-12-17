@@ -45,6 +45,27 @@ pub struct LaunchPlan {
 }
 
 impl LaunchMode {
+    /// Scope and behavior explained before a session can be opened.
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Simulated => "Try the interface without a model, microphone, or screen capture.",
+            Self::OfflineBrain => "Verify the local brain with synthetic data only.",
+            Self::OfflineCapture => "Check approved primary-display capture locally, without AI billing.",
+            Self::OfflinePrivate => "Check selected-application capture locally, without AI billing.",
+            Self::LocalAudio => "Record and play local audio. No provider connection.",
+            Self::LocalSpeech => "Transcribe locally using the installed speech model.",
+            Self::LocalDuplex => "Exercise the local microphone and speaker with synthetic audio.",
+            Self::CloudSynthetic => "Send synthetic test images to the selected model.",
+            Self::CloudCapture => "Ask questions about your approved primary display. No computer actions.",
+            Self::CloudPrivate => "Ask questions about one approved application. No computer actions.",
+            Self::CloudBackground => "Operate supported controls in one approved application using UI Automation.",
+            Self::CloudDrive => "Perform limited input in the approved foreground application.",
+            Self::CloudGuide => "Receive read-only visual guidance and temporary highlights.",
+            Self::CloudLive => "Talk to the Realtime model. Microphone and speaker approval required.",
+            Self::CloudLiveScreen => "Talk about the approved primary display. Separate screen consent required.",
+        }
+    }
+
     pub fn needs_python(self) -> bool {
         !matches!(self, Self::Simulated | Self::LocalAudio)
     }

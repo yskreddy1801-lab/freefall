@@ -30,7 +30,7 @@ mod app {
         BN_CLICKED, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE, CBS_DROPDOWNLIST,
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, GetDlgItem, GetMessageW,
         GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW, IsDialogMessageW, KillTimer, LoadCursorW, MSG,
-        PostQuitMessage, RegisterClassW, SW_SHOW, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage,
+        PostQuitMessage, RegisterClassW, SW_SHOW, SendMessageW, SetTimer, ShowWindow, TranslateMessage,
         WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION,
         WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
     };
@@ -41,6 +41,7 @@ mod app {
     const PROVIDER: i32 = 103;
     const START: i32 = 104;
     const STATUS: i32 = 105;
+    const MODE_HELP: i32 = 106;
 
     #[derive(Default)]
     struct State {
@@ -53,10 +54,9 @@ mod app {
     }
 
     fn set_text(hwnd: HWND, id: i32, value: &str) {
-        let wide: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
         // SAFETY: only controls belonging to this window.
         if let Ok(control) = unsafe { GetDlgItem(Some(hwnd), id) } {
-            let _ = unsafe { SetWindowTextW(control, PCWSTR(wide.as_ptr())) };
+            freefall_windows::win::ui::update_text(control, value);
         }
     }
 
@@ -89,6 +89,9 @@ mod app {
     fn render(hwnd: HWND) {
         let busy = STATE.with_borrow(|s| s.child.is_some());
         let mode = selection(hwnd).ok();
+        if let Some(mode) = mode {
+            set_text(hwnd, MODE_HELP, mode.description());
+        }
         for (id, enabled) in [
             (MODE, !busy),
             (START, !busy && mode.is_some()),
@@ -204,7 +207,7 @@ mod app {
     ) -> windows::core::Result<HWND> {
         // SAFETY: child window on our UI thread, no custom pointer payload.
         unsafe {
-            CreateWindowExW(
+            let control = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
                 title,
@@ -217,7 +220,9 @@ mod app {
                 Some(HMENU(id as isize as *mut _)),
                 None,
                 None,
-            )
+            )?;
+            freefall_windows::win::ui::apply_font(control);
+            Ok(control)
         }
     }
 
@@ -260,8 +265,8 @@ mod app {
                 WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                 100,
                 100,
-                670,
-                420,
+                720,
+                510,
                 None,
                 None,
                 Some(instance.into()),
@@ -272,10 +277,10 @@ mod app {
                 child(
                     hwnd,
                     w!("STATIC"),
-                    w!("Choose an assistant mode"),
+                    w!("FREEFALL  |  Desktop assistant"),
                     201,
                     0,
-                    [16, 16, 600, 24],
+                    [24, 20, 650, 24],
                 )?;
                 let combo = child(
                     hwnd,
@@ -283,7 +288,7 @@ mod app {
                     w!(""),
                     MODE,
                     WS_TABSTOP.0 | CBS_DROPDOWNLIST as u32,
-                    [16, 44, 610, 240],
+                    [24, 52, 650, 240],
                 )?;
                 for (_, label) in MODES {
                     let wide: Vec<u16> = label.encode_utf16().chain(Some(0)).collect();
@@ -293,13 +298,14 @@ mod app {
                     }
                 }
                 SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(0)), None);
+                child(hwnd, w!("STATIC"), w!(""), MODE_HELP, 0, [24, 88, 650, 42])?;
                 child(
                     hwnd,
                     w!("STATIC"),
                     w!("Python executable (bundled MSI or trusted local Python)"),
                     202,
                     0,
-                    [16, 90, 610, 24],
+                    [24, 138, 650, 24],
                 )?;
                 child(
                     hwnd,
@@ -307,7 +313,7 @@ mod app {
                     w!(""),
                     PYTHON,
                     (WS_BORDER | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32,
-                    [16, 117, 610, 28],
+                    [24, 165, 650, 30],
                 )?;
                 child(
                     hwnd,
@@ -315,7 +321,7 @@ mod app {
                     w!("Provider: openai:MODEL / openrouter:MODEL / openai-realtime:MODEL"),
                     203,
                     0,
-                    [16, 157, 610, 24],
+                    [24, 213, 650, 24],
                 )?;
                 child(
                     hwnd,
@@ -323,7 +329,7 @@ mod app {
                     w!(""),
                     PROVIDER,
                     (WS_BORDER | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32,
-                    [16, 184, 610, 28],
+                    [24, 240, 650, 30],
                 )?;
                 child(
                     hwnd,
@@ -333,7 +339,7 @@ mod app {
                     ),
                     204,
                     0,
-                    [16, 220, 610, 44],
+                    [24, 282, 650, 44],
                 )?;
                 child(
                     hwnd,
@@ -341,7 +347,7 @@ mod app {
                     w!("Open assistant"),
                     START,
                     WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
-                    [16, 274, 190, 34],
+                    [24, 342, 200, 38],
                 )?;
                 child(
                     hwnd,
@@ -349,7 +355,7 @@ mod app {
                     w!("No devices, capture or network opened."),
                     STATUS,
                     0,
-                    [16, 318, 610, 44],
+                    [24, 398, 650, 44],
                 )?;
                 Ok(())
             };

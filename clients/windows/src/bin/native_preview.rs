@@ -91,12 +91,12 @@ mod app {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         BN_CLICKED, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CBS_DROPDOWNLIST, CreateWindowExW, DefWindowProcW,
-        DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, ES_MULTILINE, ES_READONLY, GetDlgItem, GetMessageW,
+        DestroyWindow, DispatchMessageW, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GetDlgItem, GetMessageW,
         GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW, IDYES, IsDialogMessageW, KillTimer, LoadCursorW,
         MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
-        SendMessageW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE,
+        SendMessageW, SetTimer, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE,
         WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX,
-        WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+        WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
     };
     use windows::core::{PCWSTR, w};
 
@@ -145,12 +145,9 @@ mod app {
     }
 
     fn set_text(hwnd: HWND, id: i32, value: &str) {
-        let text: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
-        // SAFETY: own child control, valid NUL-terminated buffer for the call.
-        unsafe {
-            if let Ok(child) = GetDlgItem(Some(hwnd), id) {
-                let _ = SetWindowTextW(child, PCWSTR(text.as_ptr()));
-            }
+        // SAFETY: own child control.
+        if let Ok(child) = unsafe { GetDlgItem(Some(hwnd), id) } {
+            freefall_windows::win::ui::update_text(child, value);
         }
     }
 
@@ -826,7 +823,7 @@ mod app {
     ) -> windows::core::Result<HWND> {
         // SAFETY: own child control with a valid class and parent.
         unsafe {
-            CreateWindowExW(
+            let control = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
                 title,
@@ -839,7 +836,9 @@ mod app {
                 Some(HMENU(id as isize as *mut _)),
                 None,
                 None,
-            )
+            )?;
+            freefall_windows::win::ui::apply_font(control);
+            Ok(control)
         }
     }
 
@@ -907,8 +906,8 @@ mod app {
                 WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                 120,
                 120,
+                720,
                 640,
-                520,
                 None,
                 None,
                 Some(instance.into()),
@@ -940,9 +939,9 @@ mod app {
                 },
                 0,
                 201,
-                [16, 16, 580, 24],
+                [24, 18, 650, 24],
             )?;
-            child(hwnd, w!("STATIC"), w!(""), 0, STATUS, [16, 48, 580, 36])?;
+            child(hwnd, w!("STATIC"), w!(""), 0, STATUS, [24, 50, 650, 38])?;
             if private {
                 let picker = child(
                     hwnd,
@@ -950,7 +949,7 @@ mod app {
                     w!(""),
                     WS_TABSTOP.0 | CBS_DROPDOWNLIST as u32,
                     APP_PICKER,
-                    [340, 88, 244, 180],
+                    [360, 94, 310, 180],
                 )?;
                 let mut added = Vec::new();
                 for app in private_apps::snapshot() {
@@ -977,10 +976,10 @@ mod app {
             child(
                 hwnd,
                 w!("BUTTON"),
-                w!("Start preview"),
+                w!("Start session"),
                 WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                 START,
-                [16, 88, 150, 32],
+                [24, 94, 150, 34],
             )?;
             child(
                 hwnd,
@@ -988,16 +987,16 @@ mod app {
                 w!("Stop session"),
                 WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                 STOP,
-                [178, 88, 150, 32],
+                [186, 94, 160, 34],
             )?;
-            child(hwnd, w!("STATIC"), w!("Request"), 0, 202, [16, 136, 580, 20])?;
+            child(hwnd, w!("STATIC"), w!("Ask Freefall"), 0, 202, [24, 148, 650, 22])?;
             child(
                 hwnd,
                 w!("EDIT"),
                 w!(""),
-                (WS_BORDER | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32,
+                (WS_BORDER | WS_TABSTOP | WS_VSCROLL).0 | (ES_MULTILINE | ES_AUTOVSCROLL) as u32,
                 REQUEST,
-                [16, 162, 420, 30],
+                [24, 176, 510, 62],
             )?;
             child(
                 hwnd,
@@ -1005,16 +1004,16 @@ mod app {
                 w!("Send"),
                 WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                 SEND,
-                [450, 162, 130, 30],
+                [546, 176, 124, 38],
             )?;
-            child(hwnd, w!("STATIC"), w!("Response"), 0, 203, [16, 208, 580, 20])?;
+            child(hwnd, w!("STATIC"), w!("Assistant response"), 0, 203, [24, 252, 650, 22])?;
             child(
                 hwnd,
                 w!("EDIT"),
                 w!(""),
-                (WS_BORDER | WS_TABSTOP).0 | (ES_MULTILINE | ES_READONLY) as u32,
+                (WS_BORDER | WS_TABSTOP | WS_VSCROLL).0 | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32,
                 REPLY,
-                [16, 234, 564, 88],
+                [24, 280, 646, 156],
             )?;
             child(
                 hwnd,
@@ -1022,7 +1021,7 @@ mod app {
                 w!("Read response aloud"),
                 WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                 SPEAK,
-                [16, 330, 200, 28],
+                [24, 448, 200, 32],
             )?;
             child(
                 hwnd,
@@ -1030,7 +1029,7 @@ mod app {
                 w!("Stop voice"),
                 WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                 STOP_VOICE,
-                [228, 330, 130, 28],
+                [236, 448, 150, 32],
             )?;
             child(
                 hwnd,
@@ -1038,7 +1037,7 @@ mod app {
                 w!("Record speech"),
                 WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                 RECORD_SPEECH,
-                [16, 366, 170, 28],
+                [24, 490, 190, 32],
             )?;
             child(
                 hwnd,
@@ -1046,7 +1045,7 @@ mod app {
                 w!("Transcribe locally"),
                 WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                 TRANSCRIBE_SPEECH,
-                [198, 366, 180, 28],
+                [226, 490, 190, 32],
             )?;
             child(
                 hwnd,
@@ -1054,7 +1053,7 @@ mod app {
                 w!("Discard audio"),
                 WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                 DISCARD_SPEECH,
-                [390, 366, 180, 28],
+                [428, 490, 190, 32],
             )?;
             if guide {
                 child(
@@ -1063,7 +1062,7 @@ mod app {
                     w!("Clear highlight"),
                     WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                     CLEAR_GUIDE,
-                    [370, 330, 200, 28],
+                    [398, 448, 200, 32],
                 )?;
             }
             child(
@@ -1072,7 +1071,7 @@ mod app {
                 w!("Show companion"),
                 WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                 HUD_TOGGLE,
-                [16, 402, 170, 28],
+                [24, 532, 190, 32],
             )?;
             child(
                 hwnd,
@@ -1080,7 +1079,7 @@ mod app {
                 w!("Arm Ctrl+Alt+Space"),
                 WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                 ARM_PTT,
-                [198, 402, 220, 28],
+                [226, 532, 240, 32],
             )?;
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 150, None) == 0 {

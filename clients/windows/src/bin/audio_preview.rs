@@ -356,10 +356,10 @@ mod app {
                     192,
                     534,
                     105,
-                    WS_BORDER.0 | WS_TABSTOP.0 | ES_MULTILINE as u32 | ES_READONLY as u32,
+                    WS_BORDER.0 | WS_TABSTOP.0 | windows::Win32::UI::WindowsAndMessaging::WS_VSCROLL.0 | ES_MULTILINE as u32 | ES_READONLY as u32,
                 ),
             ] {
-                CreateWindowExW(
+                let control = CreateWindowExW(
                     WINDOW_EX_STYLE(0),
                     class,
                     text,
@@ -373,6 +373,7 @@ mod app {
                     None,
                     None,
                 )?;
+                freefall_windows::win::ui::apply_font(control);
             }
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 100, None) == 0 {
