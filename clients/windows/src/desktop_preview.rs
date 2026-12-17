@@ -333,7 +333,7 @@ impl Preview {
         self.guide_marks
             .iter()
             .filter(|(_, expires)| now < *expires)
-            .map(|(mark, _)| *mark)
+            .map(|(mark, _)| mark.clone())
             .collect()
     }
 
@@ -342,7 +342,7 @@ impl Preview {
         mark: freefall_client_core::guide::Mark,
         now: Instant,
     ) {
-        marks.retain(|(old, expires)| *expires > now && *old != mark);
+        marks.retain(|(old, expires)| *expires > now && old != &mark);
         if marks.len() >= 8 {
             marks.remove(0);
         }

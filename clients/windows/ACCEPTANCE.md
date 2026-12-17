@@ -37,8 +37,7 @@ all native binaries, launch plans, Start Menu shortcut, launcher open/close
 and uninstall. MSI is unsigned; CI success does not replace user acceptance.
 
 Remaining limits: foreground loss cancels Live; real cloud providers require
-credentials and separately approved test data. Guide renders bounded rectangle, ellipse and arrow shapes,
-not full drawing parity. The status HUD is not the complete macOS animated
+credentials and separately approved test data. Guide renders bounded rectangles, ellipses, arrows, lines, text cards and numbered steps. Advanced ink strokes, styling, retained drawing IDs and animation parity remain unimplemented. The status HUD is not the complete macOS animated
 companion. Native MCP supports private read-only attachment and separately approved Background tasks; raw MCP actions remain disabled. Installer signing and physical acceptance remain release gates.
 
 
@@ -70,3 +69,6 @@ With no active assistant, click Hide to tray. Confirm the launcher hides, the Sa
 
 ### Simulation performance baseline
 The Windows CI smoke test records 20 distinct simulated UI request/response round trips, elapsed and CPU time, median/p95/max latency and sampled working set in `saiva-ai-simulation-benchmark.json`. The 100 ms UI polling interval is included in these measurements. This is not a measurement of real capture, model inference, microphone or computer-action latency. Those workloads require the physical-device benchmark and provider credentials.
+
+### Expanded Guide
+Request numbered steps and a short text label on an approved display; check that text is attributed to SaiVa AI Guide, never clickable, stays within screen bounds and expires. Verify clear and stop remove all drawings. Unsupported styling options and secret-soliciting annotation content must be refused.

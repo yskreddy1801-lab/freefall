@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, WDA_EXCLUDEFROMCAPTURE, WINDOW_STYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 #[derive(Default)]
 pub struct GuideOverlay {
@@ -35,7 +35,7 @@ impl GuideOverlay {
         let Some(mark) = rect else {
             return Ok(());
         };
-        let [x, y, w, h] = match mark {
+        let [x, y, w, h] = match mark.clone() {
             Mark::Clear => return Ok(()),
             Mark::Rect(rect) => rect,
             Mark::Ellipse(rect) => {
@@ -48,11 +48,17 @@ impl GuideOverlay {
                 self.rect = Some(mark);
                 return Ok(());
             }
-            Mark::Arrow(points) => {
-                let (bounds, polygon) = arrow_polygon(points)?;
+            Mark::Arrow(points) | Mark::Line(points) => {
+                let arrow = matches!(mark, Mark::Arrow(_));
+                let (bounds, polygon) = arrow_polygon(points, arrow)?;
                 // SAFETY: fixed finite polygon within the validated local window bounds.
                 let region = unsafe { CreatePolygonRgn(&polygon, WINDING) };
                 self.shaped(bounds, region)?;
+                self.rect = Some(mark);
+                return Ok(());
+            }
+            Mark::Label { rect, text } => {
+                self.label(rect, &text)?;
                 self.rect = Some(mark);
                 return Ok(());
             }
@@ -100,7 +106,44 @@ impl GuideOverlay {
             }
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         }
-        self.rect = rect;
+        self.rect = Some(mark);
+        Ok(())
+    }
+
+    fn label(&mut self, [x, y, w, h]: [i32; 4], text: &str) -> Result<(), String> {
+        if !(1..=340).contains(&w) || !(1..=100).contains(&h) || text.chars().count() > 300 {
+            return Err("invalid Guide label".into());
+        }
+        let caption: Vec<u16> = format!("SaiVa AI Guide\r\n{text}").encode_utf16().chain(Some(0)).collect();
+        // SAFETY: owned static text, no links or callbacks, no activation.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
+                w!("STATIC"),
+                PCWSTR(caption.as_ptr()),
+                WS_POPUP | WINDOW_STYLE(0x81),
+                x,
+                y,
+                w,
+                h,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .map_err(|_| "Guide label unavailable")?;
+        self.windows.push(hwnd);
+        crate::win::ui::apply_font(hwnd);
+        let result = unsafe {
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 245, LWA_ALPHA)
+                .and_then(|_| SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE))
+        };
+        if result.is_err() {
+            self.clear();
+            return Err("Guide label capture exclusion unavailable".into());
+        }
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         Ok(())
     }
 
@@ -180,7 +223,7 @@ fn ellipse_region(w: i32, h: i32) -> Result<HRGN, String> {
     }
 }
 
-fn arrow_polygon([x, y, tx, ty]: [i32; 4]) -> Result<([i32; 4], [POINT; 7]), String> {
+fn arrow_polygon([x, y, tx, ty]: [i32; 4], arrow: bool) -> Result<([i32; 4], [POINT; 7]), String> {
     if [x, y, tx, ty].iter().any(|v| !(-32768..=32768).contains(v)) {
         return Err("invalid arrow coordinates".into());
     }
@@ -205,6 +248,13 @@ fn arrow_polygon([x, y, tx, ty]: [i32; 4]) -> Result<([i32; 4], [POINT; 7]), Str
         x: (f64::from(x - left) + ux * a - uy * b).round() as i32,
         y: (f64::from(y - top) + uy * a + ux * b).round() as i32,
     };
+    if !arrow {
+        let a = point(0.0, -shaft);
+        let b = point(len, -shaft);
+        let c = point(len, shaft);
+        let d = point(0.0, shaft);
+        return Ok(([left, top, width, height], [a, b, c, d, d, a, a]));
+    }
     Ok((
         [left, top, width, height],
         [
@@ -244,11 +294,11 @@ impl GuideScene {
                 continue;
             }
             let mut layer = GuideOverlay::default();
-            if let Err(error) = layer.update(Some(*mark)) {
+            if let Err(error) = layer.update(Some(mark.clone())) {
                 self.layers.clear();
                 return Err(error);
             }
-            self.layers.push((*mark, layer));
+            self.layers.push((mark.clone(), layer));
         }
         Ok(())
     }

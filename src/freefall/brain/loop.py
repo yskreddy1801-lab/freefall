@@ -106,6 +106,7 @@ class BrainConfig:
     # `draw`). Off: only point and the four v1 ink lines go out; other draw
     # lines are refused here with feedback.
     draw: bool = True
+    windows_draw: bool = False
     # The model sees its own drawings in the screenshots (the client lets
     # the drawing layer into capture). The prompt says which marks are its own.
     draw_visible: bool = False
@@ -460,7 +461,20 @@ class Brain:
 
     def _draw_refusal(self, cmd: Command) -> str | None:
         """Why a draw line may not go out (capability, limits), or None."""
-        if not self.cfg.draw and not draw.is_legacy(cmd):
+        if self.cfg.windows_draw and not draw.is_legacy(cmd):
+            allowed = {
+                "box": {"x", "y", "w", "h"},
+                "ellipse": {"x", "y", "w", "h"},
+                "line": {"x1", "y1", "x2", "y2"},
+                "label": {"x", "y", "text"},
+                "card": {"x", "y", "text"},
+                "text": {"x", "y", "text"},
+                "step": {"n", "x", "y", "label"},
+            }
+            keys = allowed.get(cmd.verb)
+            if keys is None or not set(cmd.args) <= keys or draw.asks_for_secret(draw.text_of(cmd)):
+                return "use supported plain Windows Guide shapes and safe annotation text, without options"
+        elif not self.cfg.draw and not draw.is_legacy(cmd):
             return (
                 "this client cannot draw that; use say, point, or plain circle, arrow and highlight "
                 "lines without labels, ids or options"
@@ -1029,6 +1043,13 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
+        if self.cfg.guide and self.cfg.windows_draw:
+            prompt += (
+                '\nWindows Guide also supports plain box X Y W H, ellipse X Y W H, line X1 Y1 X2 Y2, '
+                'label X Y "text", card X Y "text", text X Y "text", step K X Y "label". '
+                'Use short annotations, never request credentials, and do not add ids, colors or other options. '
+                'All marks expire automatically. Answer using say as before.\n'
+            )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
