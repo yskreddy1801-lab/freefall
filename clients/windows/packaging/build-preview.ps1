@@ -31,6 +31,7 @@ if ($LASTEXITCODE -ne 0) { throw "Python wheel build failed" }
 $Wheels = @(Get-ChildItem $WheelDir -File -Filter "*.whl")
 if ($Wheels.Count -ne 1) { throw "Expected exactly one Freefall wheel" }
 Copy-Item (Join-Path $PSScriptRoot "Freefall-preview.cmd") $OutputDirectory
+Copy-Item (Join-Path $PSScriptRoot "Start-Freefall.ps1") $OutputDirectory
 Copy-Item (Join-Path $Root "LICENSE") (Join-Path $OutputDirectory "LICENSE.txt")
 @'
 Freefall Windows developer preview (unsigned, not a production release).
@@ -43,6 +44,11 @@ From PowerShell in this directory:
   & .\Freefall-preview.cmd $python
 The launcher starts no capture or network session automatically.
 Use disposable test applications and non-sensitive screen contents.
+For additional modes, run .\Start-Freefall.ps1 -Mode LocalSpeech -Python $python
+For cloud voice, provision the Generic Credential Freefall/desktop/provider/openai
+using Windows Credential Manager, then run:
+  .\Start-Freefall.ps1 -Mode CloudLive -Python $python -Provider openai-realtime:MODEL
+Replace MODEL with an actual Realtime model available to your API account.
 Cloud modes require separate provider configuration and consent.
 This preview does not yet implement full macOS feature parity.
 '@ | Set-Content (Join-Path $OutputDirectory "README.txt") -Encoding UTF8
