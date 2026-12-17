@@ -47,7 +47,7 @@ class DirectConnect(connect):
 
 
 class DesktopRealtime(OpenAIRealtimeBackend):
-    """One fixed, non-reconnecting audio-only session; no tools or images."""
+    """One fixed, non-reconnecting session; separately approved images, no tools."""
 
     def __init__(self, spec, endpoint, credential, *, connector=DirectConnect, screen=False):
         model, expected = live_route(spec)

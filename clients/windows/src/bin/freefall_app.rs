@@ -141,7 +141,7 @@ mod app {
             }
             WM_TIMER => {
                 let finished = STATE.with_borrow_mut(|s| {
-                    let Some(child) = s.child.as_mut() else { return None; };
+                    let child = s.child.as_mut()?;
                     match child.try_wait() {
                         Ok(Some(status)) => {
                             s.child = None;

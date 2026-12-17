@@ -94,7 +94,7 @@ impl PreparedProvider {
             return Err("selection is not an approved Live route".into());
         }
         Ok(format!(
-            "Model: {}. Destination: {}. Microphone audio and transcription are processed by OpenAI; charges and provider retention may apply. Audio-only: no screen or computer actions.",
+            "Model: {}. Destination: {}. Microphone audio and transcription are processed by OpenAI; charges and provider retention may apply. Screen sharing requires separate approval. Computer actions are disabled in Live.",
             self.spec, self.endpoint
         ))
     }

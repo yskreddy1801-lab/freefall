@@ -219,7 +219,9 @@ class DesktopHub(Hub):
             await session.close()
 
 
-async def run(port, token, spec, endpoint, *, launch_only=False, private_app=None, background=False, guide=False, drive=False):
+async def run(
+    port, token, spec, endpoint, *, launch_only=False, private_app=None, background=False, guide=False, drive=False
+):
     logger = logging.getLogger("freefall.desktop.cloud")
     logger.setLevel(logging.WARNING)
     logger.propagate = False
