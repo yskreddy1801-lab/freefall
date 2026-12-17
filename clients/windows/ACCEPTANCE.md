@@ -30,6 +30,12 @@ recordings in the test report.
 | Performance | Repeat approved sessions; observe memory, CPU and latency | No unbounded growth or leaked child/worker processes |
 | Packaging | Verify SHA256SUMS and staged Python; MSI smoke | Install/launch/uninstall with trusted bundled files |
 
+The MSI CI job uses a pinned CPython 3.12.16 Windows x64 distribution
+(asset dated 2026-12-15, SHA-256 checked before extraction). The smoke
+script requires a clean elevated runner and verifies installed Python,
+all native binaries, launch plans, Start Menu shortcut, launcher open/close
+and uninstall. MSI is unsigned; CI success does not replace user acceptance.
+
 Remaining limits: foreground loss cancels Live; real cloud providers require
 credentials and separately approved test data. Guide is legacy highlights,
 not full drawing parity. The status HUD is not the complete macOS animated

@@ -340,7 +340,6 @@ jobs:
     name: msi
     runs-on: windows-latest
     timeout-minutes: 30
-    if: vars.FREEFALL_PY_URL != '' && vars.FREEFALL_PY_SHA256 != ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -350,9 +349,17 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
           rustup default "$RUST_TOOLCHAIN"
-      - name: Build the MSI
+      - name: Build the pinned MSI
         shell: pwsh
-        env:
-          PY_URL: ${{ vars.FREEFALL_PY_URL }}
-          PY_SHA256: ${{ vars.FREEFALL_PY_SHA256 }}
-        run: clients/windows/packaging/build-msi.ps1 -PythonUrl "$env:PY_URL" -PythonSha256 "$env:PY_SHA256"
+        run: clients/windows/packaging/build-msi.ps1
+      - name: Verify install, launcher and uninstall
+        shell: pwsh
+        run: clients/windows/packaging/test-msi.ps1 -Msi (Resolve-Path clients/windows/packaging/out/Freefall-0.2.0-x64.msi).Path
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: freefall-windows-msi
+          path: |
+            clients/windows/packaging/out/Freefall-0.2.0-x64.msi
+            clients/windows/packaging/out/Freefall-0.2.0-x64.msi.sha256
+          if-no-files-found: error
+          retention-days: 7
