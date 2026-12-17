@@ -238,3 +238,38 @@ def test_guide_session_is_read_only_and_requires_explicit_launch():
         session_data(raw, guide=True, private_app="fixture.exe")
     with pytest.raises(ValueError):
         session_data(raw, guide=True, background=True)
+
+
+def test_private_drive_requires_explicit_consent_and_target():
+    data = {
+        "mode": "drive",
+        "modes": ["dry-run", "drive"],
+        "platform": "windows",
+        "input_backend": "win32-private-drive",
+        "drive_consent": True,
+        "displays": [{"id": 1}],
+        "target_app": "fixture.exe",
+    }
+
+    def create(**updates):
+        return session_data(
+            json.dumps({"type": "session.create", "data": data | updates}),
+            private_app="fixture.exe",
+            drive=True,
+        )
+
+    assert create()["drive_consent"] is True
+    for updates in [
+        {"drive_consent": False},
+        {"target_app": None},
+        {"input_backend": "win32"},
+        {"mode": "background"},
+        {"capture": "screen"},
+    ]:
+        with pytest.raises(ValueError):
+            create(**updates)
+    raw = json.dumps({"type": "session.create", "data": data})
+    with pytest.raises(ValueError):
+        session_data(raw, drive=True)
+    with pytest.raises(ValueError):
+        session_data(raw, drive=True, background=True, private_app="fixture.exe")

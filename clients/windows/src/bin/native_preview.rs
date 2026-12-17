@@ -12,7 +12,8 @@ fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let background = args.first().is_some_and(|arg| arg == "--cloud-vault-background");
     let guide = args.first().is_some_and(|arg| arg == "--cloud-vault-guide");
-    let private = background
+    let drive = args.first().is_some_and(|arg| arg == "--cloud-vault-drive");
+    let private = drive || background
         || args
             .first()
             .is_some_and(|arg| arg == "--offline-private" || arg == "--cloud-vault-private");
@@ -38,7 +39,8 @@ fn main() {
             if (flag == "--cloud-vault-capture"
                 || flag == "--cloud-vault-private"
                 || flag == "--cloud-vault-background"
-                || flag == "--cloud-vault-guide")
+                || flag == "--cloud-vault-guide"
+                || flag == "--cloud-vault-drive")
                 && spec.to_str().is_some() =>
         {
             (
@@ -59,7 +61,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(error) = app::run(python, capture, cloud, vault, private, background, guide) {
+    if let Err(error) = app::run(python, capture, cloud, vault, private, background, guide, drive) {
         eprintln!("native preview: {error}");
         std::process::exit(1);
     }
@@ -121,6 +123,7 @@ mod app {
         private: bool,
         background: bool,
         guide: bool,
+        drive: bool,
         apps: Vec<PrivateApp>,
     }
 
@@ -341,9 +344,10 @@ mod app {
                         ui.private,
                         ui.background,
                         ui.guide,
+                        ui.drive,
                     ))
                 });
-                let Some((python, capture, cloud, vault, private, background, guide)) = selection else {
+                let Some((python, capture, cloud, vault, private, background, guide, drive)) = selection else {
                     return;
                 };
                 let app = match private.then(|| selected_app(hwnd)).transpose() {
@@ -423,16 +427,20 @@ mod app {
                     ) == IDYES
                 };
                 // The initial sharing approval does not authorize actions.
-                let actions_approved = !background
+                let actions_approved = !(background || drive)
                     || (approved
                         && !UI.with_borrow(|ui| ui.closing)
                         // SAFETY: second owned native consent dialog; default No.
                         && unsafe {
                             MessageBoxW(
                                 Some(hwnd),
-                                w!(
+                                if drive {
+                                    w!("Allow actual pointer clicks, scroll, plain text and limited navigation keys in the selected foreground application, and share its non-password accessibility data? Actions may change real data. Global shortcuts, holds, drags and confirmation-required actions are denied. After Send, bring only the selected app forward. Stop or Esc twice ends consent. Use a disposable app.")
+                                } else {
+                                    w!(
                                     "Allow Freefall to read the selected application's non-password accessibility controls and values, send that data to the selected provider, and operate its supported controls? Buttons and text may change real data. Raw mouse and keyboard injection and confirmation-required operations are denied. Use a disposable test app. Stop or Close ends permission. Approve private background actions?"
-                                ),
+                                    )
+                                },
                                 w!("Freefall private action consent"),
                                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
                             ) == IDYES
@@ -448,6 +456,13 @@ mod app {
                 UI.with_borrow_mut(|ui| {
                     if let Some(app) = app {
                         return match (python, prepared) {
+                            (Some(path), Some(provider)) if vault && drive => ui.preview.start_cloud_drive(
+                                path,
+                                provider,
+                                app,
+                                CaptureDecision::Approved,
+                                CaptureDecision::Approved,
+                            ),
                             (Some(path), Some(provider)) if vault && background => ui.preview.start_cloud_background(
                                 path,
                                 provider,
@@ -644,6 +659,7 @@ mod app {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn run(
         python: Option<PathBuf>,
         capture: bool,
@@ -652,6 +668,7 @@ mod app {
         private: bool,
         background: bool,
         guide: bool,
+        drive: bool,
     ) -> windows::core::Result<()> {
         let offline = python.is_some();
         let cloud_mode = cloud.is_some();
@@ -663,6 +680,7 @@ mod app {
             ui.private = private;
             ui.background = background;
             ui.guide = guide;
+            ui.drive = drive;
         });
         if capture {
             // SAFETY: before creating any window, align capture coordinates
@@ -687,7 +705,9 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                if guide {
+                if drive {
+                    w!("Freefall — private Drive")
+                } else if guide {
                     w!("Freefall — visual Guide")
                 } else if background {
                     w!("Freefall — private background actions")
@@ -713,7 +733,9 @@ mod app {
             child(
                 hwnd,
                 w!("STATIC"),
-                if guide {
+                if drive {
+                    w!("PRIVATE DRIVE — selected foreground app only; Stop or Esc twice")
+                } else if guide {
                     w!("GUIDE — read-only visual guidance; primary display shared")
                 } else if background {
                     w!("PRIVATE BACKGROUND — approved UI Automation actions only")

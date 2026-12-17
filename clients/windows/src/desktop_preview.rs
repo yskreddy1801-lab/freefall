@@ -282,6 +282,26 @@ impl Preview {
     }
 
     #[cfg(windows)]
+    pub fn start_cloud_drive(
+        &mut self,
+        python: std::path::PathBuf,
+        provider: crate::desktop_provider::PreparedProvider,
+        app: crate::private_apps::PrivateApp,
+        capture: CaptureDecision,
+        actions: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_cloud_drive(python, provider, app, capture, actions)?;
+        self.install(worker, true);
+        self.cloud = true;
+        self.cloud_private = true;
+        self.status = "Opening approved private Drive session.".into();
+        Ok(())
+    }
+
+    #[cfg(windows)]
     pub fn start_cloud_guide(
         &mut self,
         python: std::path::PathBuf,

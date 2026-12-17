@@ -181,7 +181,6 @@ impl BrainProcess {
     }
 
     #[cfg(windows)]
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn spawn_cloud(
         python: &Path,
         port: u16,
@@ -189,8 +188,7 @@ impl BrainProcess {
         provider: &crate::desktop_provider::PreparedProvider,
         launch_only: bool,
         private_app: Option<&str>,
-        background: bool,
-        guide: bool,
+        mode: freefall_client_core::protocol::Mode,
     ) -> io::Result<Self> {
         if !python.is_absolute() || !python.is_file() || port == 0 {
             return Err(io::Error::new(
@@ -218,17 +216,21 @@ impl BrainProcess {
         if let Some(name) = private_app {
             command.arg("--private-app").arg(name);
         }
-        if background {
-            if private_app.is_none() {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "private target required"));
+        use freefall_client_core::protocol::Mode;
+        match mode {
+            Mode::DryRun => {}
+            Mode::Background | Mode::Drive => {
+                if private_app.is_none() {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "private target required"));
+                }
+                command.arg(if mode == Mode::Drive { "--drive" } else { "--background" });
             }
-            command.arg("--background");
-        }
-        if guide {
-            if background || private_app.is_some() {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "guide requires full display"));
+            Mode::Guide => {
+                if private_app.is_some() {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "guide requires full display"));
+                }
+                command.arg("--guide");
             }
-            command.arg("--guide");
         }
         Ok(Self {
             child: command.spawn()?,

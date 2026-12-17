@@ -15,12 +15,13 @@ pub enum LaunchMode {
     CloudCapture,
     CloudPrivate,
     CloudBackground,
+    CloudDrive,
     CloudGuide,
     CloudLive,
     CloudLiveScreen,
 }
 
-pub const MODES: [(LaunchMode, &str); 14] = [
+pub const MODES: [(LaunchMode, &str); 15] = [
     (LaunchMode::Simulated, "Simulation (no devices or provider)"),
     (LaunchMode::OfflineBrain, "Offline brain test"),
     (LaunchMode::OfflineCapture, "Offline screen capture"),
@@ -32,6 +33,7 @@ pub const MODES: [(LaunchMode, &str); 14] = [
     (LaunchMode::CloudCapture, "AI with primary screen"),
     (LaunchMode::CloudPrivate, "AI with private application"),
     (LaunchMode::CloudBackground, "Private background actions"),
+    (LaunchMode::CloudDrive, "Private foreground Drive"),
     (LaunchMode::CloudGuide, "Visual Guide"),
     (LaunchMode::CloudLive, "Live voice"),
     (LaunchMode::CloudLiveScreen, "Live voice and screen"),
@@ -51,7 +53,7 @@ impl LaunchMode {
         matches!(
             self,
             Self::CloudSynthetic | Self::CloudCapture | Self::CloudPrivate | Self::CloudBackground
-                | Self::CloudGuide | Self::CloudLive | Self::CloudLiveScreen
+                | Self::CloudDrive | Self::CloudGuide | Self::CloudLive | Self::CloudLiveScreen
         )
     }
 
@@ -81,6 +83,7 @@ impl LaunchMode {
             Self::CloudCapture => ("freefall-native-preview.exe", Some("--cloud-vault-capture")),
             Self::CloudPrivate => ("freefall-native-preview.exe", Some("--cloud-vault-private")),
             Self::CloudBackground => ("freefall-native-preview.exe", Some("--cloud-vault-background")),
+            Self::CloudDrive => ("freefall-native-preview.exe", Some("--cloud-vault-drive")),
             Self::CloudGuide => ("freefall-native-preview.exe", Some("--cloud-vault-guide")),
             Self::CloudLive => ("freefall-live-window.exe", Some("--cloud-vault")),
             Self::CloudLiveScreen => ("freefall-live-window.exe", Some("--cloud-vault-screen")),

@@ -304,3 +304,53 @@ impl WinInput {
         Ok(names)
     }
 }
+
+
+/// Product Drive policy: private process, foreground, one discrete batch.
+/// The legacy input backend remains available for its existing diagnostics.
+pub struct PrivateDriveInput {
+    inner: WinInput,
+    target: TargetBinding,
+}
+
+impl PrivateDriveInput {
+    pub fn new(target: TargetBinding) -> Self {
+        Self { inner: WinInput::default(), target }
+    }
+}
+
+impl Input for PrivateDriveInput {
+    fn name(&self) -> &'static str {
+        "win32-private-drive"
+    }
+
+    fn post(
+        &mut self,
+        events: &[PlannedEvent],
+        mode: Mode,
+        target: Option<TargetBinding>,
+    ) -> Result<&'static str, String> {
+        if mode != Mode::Drive || target != Some(self.target) {
+            return Err("private Drive target mismatch".into());
+        }
+        crate::private_drive::validate(events)?;
+        // SAFETY: query the foreground window, then revalidate the approved
+        // process identity before sending the single bounded batch.
+        if !owned_by(unsafe { GetForegroundWindow() }, self.target) {
+            return Err("bring the approved target to the foreground".into());
+        }
+        self.inner.post(events, mode, target)
+    }
+
+    fn held(&self) -> Vec<String> {
+        self.inner.held()
+    }
+
+    fn release_all(&mut self) -> Result<Vec<String>, String> {
+        self.inner.release_all()
+    }
+
+    fn let_go(&mut self) -> Result<Vec<String>, String> {
+        self.inner.let_go()
+    }
+}
