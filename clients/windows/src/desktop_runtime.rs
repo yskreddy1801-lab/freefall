@@ -228,7 +228,7 @@ pub fn start_cloud_background(
     if capture != CaptureDecision::Approved || actions != CaptureDecision::Approved {
         return Err("both private sharing and background actions require approval".into());
     }
-    start_cloud_mode(python, provider, capture, Some(app.scope()?), true, false, true)
+    start_cloud_mode(python, provider, capture, Some(app.scope()?), true, false, true, false)
 }
 
 fn start_cloud(
@@ -239,7 +239,16 @@ fn start_cloud(
     capture: bool,
     launch_only: bool,
 ) -> Result<DesktopWorker, String> {
-    start_cloud_mode(python, provider, decision, private_scope, capture, launch_only, false)
+    start_cloud_mode(python, provider, decision, private_scope, capture, launch_only, false, false)
+}
+
+/// Read-only visual guidance for the primary display.
+pub fn start_cloud_guide(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    decision: CaptureDecision,
+) -> Result<DesktopWorker, String> {
+    start_cloud_mode(python, provider, decision, None, true, false, false, true)
 }
 
 struct ElementOnlyInput;
@@ -259,6 +268,7 @@ impl freefall_client_core::backend::Input for ElementOnlyInput {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start_cloud_mode(
     python: PathBuf,
     provider: crate::desktop_provider::PreparedProvider,
@@ -267,7 +277,11 @@ fn start_cloud_mode(
     capture: bool,
     launch_only: bool,
     background: bool,
+    guide: bool,
 ) -> Result<DesktopWorker, String> {
+    if guide && (!capture || background || private_scope.is_some()) {
+        return Err("guide requires full-display capture and no action mode".into());
+    }
     if background && (!capture || private_scope.as_ref().and_then(CaptureScope::binding).is_none()) {
         return Err("background requires real private capture".into());
     }
@@ -290,7 +304,7 @@ fn start_cloud_mode(
             CaptureScope::Private { name, .. } => Some(name.as_str()),
             _ => None,
         };
-        let owner = OwnedBrain::spawn_cloud(&python, port, &provider, launch_only, private_app, background)?;
+        let owner = OwnedBrain::spawn_cloud(&python, port, &provider, launch_only, private_app, background, guide)?;
         let transport = owner.into_transport(STARTUP_BUDGET, cancelled)?;
         if cancelled() {
             return Err("desktop startup cancelled".into());
@@ -320,7 +334,14 @@ fn start_cloud_mode(
         let session = if background {
             DesktopSession::start_background(transport, backends, scope, decision, CaptureDecision::Approved, monitor)?
         } else {
-            DesktopSession::start(transport, backends, Mode::DryRun, scope, decision, monitor)?
+            DesktopSession::start(
+                transport,
+                backends,
+                if guide { Mode::Guide } else { Mode::DryRun },
+                scope,
+                decision,
+                monitor,
+            )?
         };
         Ok((session, apartment))
     })

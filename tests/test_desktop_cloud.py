@@ -219,3 +219,22 @@ def test_background_accessibility_and_confirmations_are_mode_bound():
         check("ax.elements", {"elements": [{"title": "fixture"}]}, background=False)
     with pytest.raises(ValueError):
         check("confirm.reply", {"confirm_id": "test", "approved": False}, background=False)
+
+
+def test_guide_session_is_read_only_and_requires_explicit_launch():
+    data = {
+        "mode": "guide",
+        "modes": ["dry-run", "guide"],
+        "platform": "windows",
+        "input_backend": "dry-run",
+        "displays": [{"id": 1}],
+    }
+    raw = json.dumps({"type": "session.create", "data": data})
+    assert session_data(raw, guide=True)["mode"] == "guide"
+    assert session_data(raw, guide=True)["capabilities"] == []
+    with pytest.raises(ValueError):
+        session_data(raw)
+    with pytest.raises(ValueError):
+        session_data(raw, guide=True, private_app="fixture.exe")
+    with pytest.raises(ValueError):
+        session_data(raw, guide=True, background=True)

@@ -27,11 +27,13 @@ _ALLOWED = frozenset(
 )
 
 
-def session_data(raw, *, private_app=None, background=False):
+def session_data(raw, *, private_app=None, background=False, guide=False):
+    if guide and (background or private_app):
+        raise ValueError("guide requires a full display and no acting mode")
     if background and not private_app:
         raise ValueError("background requires private target")
-    mode = "background" if background else "dry-run"
-    modes = ["dry-run", "background"] if background else ["dry-run"]
+    mode = "background" if background else "guide" if guide else "dry-run"
+    modes = ["dry-run"] if mode == "dry-run" else ["dry-run", mode]
     backend = "win32-uia-only" if background else "dry-run"
     if not isinstance(raw, str):
         raise ValueError("expected session.create")
@@ -167,12 +169,13 @@ class PrivateFrames:
 
 
 class DesktopHub(Hub):
-    def __init__(self, cfg, token, *, launch_only=False, private_app=None, background=False):
+    def __init__(self, cfg, token, *, launch_only=False, private_app=None, background=False, guide=False):
         super().__init__(cfg, session_token=token)
         self.used = False
         self.launch_only = launch_only
         self.private_app = private_app
         self.background = background
+        self.guide = guide
 
     async def websocket(self, ws):
         if self.used or ws.request.path != "/v1/session":
@@ -183,7 +186,10 @@ class DesktopHub(Hub):
         try:
             await session.create(
                 session_data(
-                    await asyncio.wait_for(ws.recv(), 10), private_app=self.private_app, background=self.background
+                    await asyncio.wait_for(ws.recv(), 10),
+                    private_app=self.private_app,
+                    background=self.background,
+                    guide=self.guide,
                 )
             )
             frames = PrivateFrames() if self.private_app else None
@@ -202,7 +208,7 @@ class DesktopHub(Hub):
             await session.close()
 
 
-async def run(port, token, spec, endpoint, *, launch_only=False, private_app=None, background=False):
+async def run(port, token, spec, endpoint, *, launch_only=False, private_app=None, background=False, guide=False):
     logger = logging.getLogger("freefall.desktop.cloud")
     logger.setLevel(logging.WARNING)
     logger.propagate = False
@@ -211,7 +217,7 @@ async def run(port, token, spec, endpoint, *, launch_only=False, private_app=Non
         if resolve(spec).endpoint != endpoint:
             raise ValueError("approved endpoint changed")
         cfg = prepare(spec, directory)
-        hub = DesktopHub(cfg, token, launch_only=launch_only, private_app=private_app, background=background)
+        hub = DesktopHub(cfg, token, launch_only=launch_only, private_app=private_app, background=background, guide=guide)
         async with serve(
             hub.websocket,
             "127.0.0.1",
@@ -232,6 +238,7 @@ def main():
     parser.add_argument("--launch-only", action="store_true")
     parser.add_argument("--private-app")
     parser.add_argument("--background", action="store_true")
+    parser.add_argument("--guide", action="store_true")
     args = parser.parse_args()
     token = os.environ.pop("FREEFALL_DESKTOP_SESSION_TOKEN", "")
     if not 1 <= args.port <= 65535 or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
@@ -244,6 +251,8 @@ def main():
         or "\\" in args.private_app
     ):
         return 2
+    if args.guide and (args.background or args.private_app):
+        return 2
     if args.background and not args.private_app:
         return 2
     asyncio.run(
@@ -255,6 +264,7 @@ def main():
             launch_only=args.launch_only,
             private_app=args.private_app,
             background=args.background,
+            guide=args.guide,
         )
     )
     return 0

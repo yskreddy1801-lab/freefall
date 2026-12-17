@@ -11,6 +11,7 @@ fn main() {
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let background = args.first().is_some_and(|arg| arg == "--cloud-vault-background");
+    let guide = args.first().is_some_and(|arg| arg == "--cloud-vault-guide");
     let private = background
         || args
             .first()
@@ -34,7 +35,10 @@ fn main() {
             true,
         ),
         [flag, path, spec]
-            if (flag == "--cloud-vault-capture" || flag == "--cloud-vault-private" || flag == "--cloud-vault-background")
+            if (flag == "--cloud-vault-capture"
+                || flag == "--cloud-vault-private"
+                || flag == "--cloud-vault-background"
+                || flag == "--cloud-vault-guide")
                 && spec.to_str().is_some() =>
         {
             (
@@ -55,7 +59,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(error) = app::run(python, capture, cloud, vault, private, background) {
+    if let Err(error) = app::run(python, capture, cloud, vault, private, background, guide) {
         eprintln!("native preview: {error}");
         std::process::exit(1);
     }
@@ -101,6 +105,7 @@ mod app {
     const RECORD_SPEECH: i32 = 110;
     const TRANSCRIBE_SPEECH: i32 = 111;
     const DISCARD_SPEECH: i32 = 112;
+    const CLEAR_GUIDE: i32 = 113;
 
     #[derive(Default)]
     struct Ui {
@@ -115,10 +120,12 @@ mod app {
         prompting: bool,
         private: bool,
         background: bool,
+        guide: bool,
         apps: Vec<PrivateApp>,
     }
 
     thread_local! {
+        static GUIDE_OVERLAY: RefCell<freefall_windows::win::guide_overlay::GuideOverlay> = RefCell::new(Default::default());
         static UI: RefCell<Ui> = RefCell::new(Ui::default());
     }
 
@@ -205,6 +212,12 @@ mod app {
         enable(hwnd, DISCARD_SPEECH, discard);
         set_text(hwnd, STATUS, &status);
         set_text(hwnd, REPLY, &reply);
+        let mark = UI.with_borrow(|ui| ui.preview.guide_rect());
+        enable(hwnd, CLEAR_GUIDE, mark.is_some());
+        if GUIDE_OVERLAY.with_borrow_mut(|overlay| overlay.update(mark)).is_err() {
+            UI.with_borrow_mut(|ui| ui.preview.clear_guide());
+            set_text(hwnd, STATUS, "Guide overlay unavailable; textual advice remains available.");
+        }
     }
 
     fn selected_app(hwnd: HWND) -> Result<PrivateApp, String> {
@@ -327,9 +340,10 @@ mod app {
                         ui.vault,
                         ui.private,
                         ui.background,
+                        ui.guide,
                     ))
                 });
-                let Some((python, capture, cloud, vault, private, background)) = selection else {
+                let Some((python, capture, cloud, vault, private, background, guide)) = selection else {
                     return;
                 };
                 let app = match private.then(|| selected_app(hwnd)).transpose() {
@@ -453,6 +467,9 @@ mod app {
                         };
                     }
                     match (python, prepared) {
+                        (Some(path), Some(provider)) if guide && vault => {
+                            ui.preview.start_cloud_guide(path, provider, CaptureDecision::Approved)
+                        }
                         (Some(path), Some(provider)) if capture && vault => {
                             ui.preview
                                 .start_cloud_capture(path, provider, CaptureDecision::Approved)
@@ -486,6 +503,10 @@ mod app {
             SPEAK => speak_response(hwnd),
             RECORD_SPEECH => speech_command(hwnd, false),
             TRANSCRIBE_SPEECH => speech_command(hwnd, true),
+            CLEAR_GUIDE => {
+                UI.with_borrow_mut(|ui| ui.preview.clear_guide());
+                Ok(())
+            }
             DISCARD_SPEECH => {
                 UI.with_borrow_mut(|ui| ui.speech.stop());
                 Ok(())
@@ -578,6 +599,7 @@ mod app {
                 LRESULT(0)
             }
             WM_DESTROY => {
+                let _ = GUIDE_OVERLAY.with_borrow_mut(|overlay| overlay.update(None));
                 UI.with_borrow_mut(|ui| {
                     ui.voice.stop();
                     ui.speech.stop();
@@ -629,6 +651,7 @@ mod app {
         vault: bool,
         private: bool,
         background: bool,
+        guide: bool,
     ) -> windows::core::Result<()> {
         let offline = python.is_some();
         let cloud_mode = cloud.is_some();
@@ -639,6 +662,7 @@ mod app {
             ui.vault = vault;
             ui.private = private;
             ui.background = background;
+            ui.guide = guide;
         });
         if capture {
             // SAFETY: before creating any window, align capture coordinates
@@ -663,7 +687,9 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                if background {
+                if guide {
+                    w!("Freefall — visual Guide")
+                } else if background {
                     w!("Freefall — private background actions")
                 } else if private && cloud_mode {
                     w!("Freefall — private cloud sharing")
@@ -687,7 +713,9 @@ mod app {
             child(
                 hwnd,
                 w!("STATIC"),
-                if background {
+                if guide {
+                    w!("GUIDE — read-only visual guidance; primary display shared")
+                } else if background {
                     w!("PRIVATE BACKGROUND — approved UI Automation actions only")
                 } else if private && cloud_mode {
                     w!("PRIVATE CLOUD — selected application only; Stop to end")
@@ -822,6 +850,16 @@ mod app {
                 DISCARD_SPEECH,
                 [390, 366, 180, 28],
             )?;
+            if guide {
+                child(
+                    hwnd,
+                    w!("BUTTON"),
+                    w!("Clear highlight"),
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                    CLEAR_GUIDE,
+                    [370, 330, 200, 28],
+                )?;
+            }
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 150, None) == 0 {
                 let error = windows::core::Error::from_thread();

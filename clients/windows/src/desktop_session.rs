@@ -98,6 +98,9 @@ impl<T: Transport> DesktopSession<T> {
         cfg.mode = mode;
         cfg.scope = scope;
         let mut client = Client::new(cfg, transport, backends);
+        if mode == Mode::Guide {
+            client.enable_guide_marks()?;
+        }
         client.set_user_monitor(monitor);
         client.start(HANDSHAKE_TIMEOUT)?;
         Ok(Self {
@@ -276,7 +279,11 @@ mod tests {
         for (scope, capture, actions) in [
             (private.clone(), CaptureDecision::Denied, CaptureDecision::Approved),
             (private, CaptureDecision::Approved, CaptureDecision::Denied),
-            (CaptureScope::FullScreen { display: 1 }, CaptureDecision::Approved, CaptureDecision::Approved),
+            (
+                CaptureScope::FullScreen { display: 1 },
+                CaptureDecision::Approved,
+                CaptureDecision::Approved,
+            ),
         ] {
             let (transport, mut brain) = mem_pair();
             let (backends, handles) = fakes::backends(Some(target));

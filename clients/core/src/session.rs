@@ -72,6 +72,7 @@ pub struct Client<T: Transport> {
     in_flight: Vec<String>,
     stopped: bool,
     audio_enabled: bool,
+    guide_marks: bool,
     voice_sink: Option<VoiceSink>,
     /// The OS user-input monitor (low-level hooks on Windows), polled between
     /// brain messages and before every command, so takeover and Esc twice
@@ -104,6 +105,7 @@ impl<T: Transport> Client<T> {
             in_flight: Vec::new(),
             stopped: false,
             audio_enabled: false,
+            guide_marks: false,
             voice_sink: None,
             monitor: None,
             log: Vec::new(),
@@ -111,6 +113,15 @@ impl<T: Transport> Client<T> {
             labels: Vec::new(),
             results: Vec::new(),
         }
+    }
+
+    /// Enable read-only legacy Guide marks for a native full-display renderer.
+    pub fn enable_guide_marks(&mut self) -> Result<(), String> {
+        if self.cfg.mode != Mode::Guide || self.cfg.scope.binding().is_some() || self.session.is_some() {
+            return Err("guide marks require a new full-display Guide session".into());
+        }
+        self.guide_marks = true;
+        Ok(())
     }
 
     pub fn now(&self) -> f64 {
@@ -482,6 +493,21 @@ impl<T: Transport> Client<T> {
         }
         if self.guard.tripped().is_some() {
             return Err("bad_command: capture scope invalidated".into());
+        }
+        if self.guide_marks && self.cfg.mode == Mode::Guide {
+            if c.mode.is_some_and(|mode| mode != Mode::Guide) {
+                return Err("guide mode mismatch".into());
+            }
+            let mapping = c.frame_seq.or(c.seq).and_then(|seq| {
+                self.frames.iter().find(|(s, _)| *s == seq).map(|(_, m)| *m)
+            });
+            match crate::guide::mark(&c.line, mapping)? {
+                Some(crate::guide::Mark::Clear) => return Ok(json!({"via":"guide-preview","guide_clear":true})),
+                Some(crate::guide::Mark::Rect(rect)) => {
+                    return Ok(json!({"via":"guide-preview","guide_rect":rect}));
+                }
+                None => {}
+            }
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
         if !line.posts_input() {

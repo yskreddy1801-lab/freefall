@@ -2,7 +2,7 @@
 //! Default uses synthetic backends. An explicitly approved Windows offline
 //! capture test replaces only the capture backend, with no remote provider.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use freefall_client_core::fakes;
 use freefall_client_core::privacy::CaptureScope;
@@ -27,6 +27,8 @@ pub struct Preview {
     cloud: bool,
     cloud_capture: bool,
     cloud_private: bool,
+    guide: bool,
+    guide_rect: Option<([i32; 4], Instant)>,
     pub phase: Phase,
     pub busy: bool,
     pub status: String,
@@ -41,6 +43,8 @@ impl Default for Preview {
             cloud: false,
             cloud_capture: false,
             cloud_private: false,
+            guide: false,
+            guide_rect: None,
             phase: Phase::Idle,
             busy: false,
             status: "Start a simulated session.".into(),
@@ -277,12 +281,44 @@ impl Preview {
         Ok(())
     }
 
+    #[cfg(windows)]
+    pub fn start_cloud_guide(
+        &mut self,
+        python: std::path::PathBuf,
+        provider: crate::desktop_provider::PreparedProvider,
+        decision: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_cloud_guide(python, provider, decision)?;
+        self.install(worker, true);
+        self.cloud = true;
+        self.cloud_capture = true;
+        self.guide = true;
+        self.status = "Opening read-only Guide session.".into();
+        Ok(())
+    }
+
+    pub fn guide_rect(&self) -> Option<[i32; 4]> {
+        if self.phase != Phase::Ready || !self.guide {
+            return None;
+        }
+        self.guide_rect.filter(|(_, expires)| Instant::now() < *expires).map(|(rect, _)| rect)
+    }
+
+    pub fn clear_guide(&mut self) {
+        self.guide_rect = None;
+    }
+
     fn install(&mut self, worker: DesktopWorker, offline: bool) {
         self.worker = Some(worker);
         self.offline = offline;
         self.cloud = false;
         self.cloud_capture = false;
         self.cloud_private = false;
+        self.guide = false;
+        self.guide_rect = None;
         self.phase = Phase::Starting;
         self.busy = false;
         self.status = if offline {
@@ -300,6 +336,7 @@ impl Preview {
         }
         self.worker.as_ref().ok_or("no session")?.submit_text(text)?;
         self.busy = true;
+        self.guide_rect = None;
         self.status = if self.cloud {
             "Waiting for cloud response."
         } else if self.offline {
@@ -312,6 +349,7 @@ impl Preview {
     }
 
     pub fn stop(&mut self) {
+        self.guide_rect = None;
         if let Some(worker) = &self.worker {
             worker.request_stop();
             self.phase = Phase::Stopping;
@@ -361,6 +399,20 @@ impl Preview {
                 }
                 .into();
             }
+            if self.guide {
+                for result in &update.results {
+                    if !result.ok {
+                        continue;
+                    }
+                    if let Some(observed) = &result.observed {
+                        if observed["guide_clear"].as_bool() == Some(true) {
+                            self.guide_rect = None;
+                        } else if let Ok(rect) = serde_json::from_value::<[i32; 4]>(observed["guide_rect"].clone()) {
+                            self.guide_rect = Some((rect, Instant::now() + Duration::from_secs(5)));
+                        }
+                    }
+                }
+            }
             match update.event {
                 Some(BrainEvent::Say(say)) => self.reply = say.text.chars().take(4096).collect(),
                 Some(BrainEvent::TaskUpdated(task)) if task.state == "done" => {
@@ -390,6 +442,7 @@ impl Preview {
         }
         if let Some(result) = worker.try_finish() {
             self.worker = None;
+            self.guide_rect = None;
             self.busy = false;
             if result.is_ok() {
                 self.phase = Phase::Idle;
