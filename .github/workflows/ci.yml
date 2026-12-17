@@ -152,7 +152,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: runner.os == 'Windows'
         with:
-          name: freefall-windows-developer-preview
+          name: saiva-ai-windows-preview
           path: ${{ runner.temp }}/freefall-preview/
           if-no-files-found: error
           retention-days: 7
@@ -363,12 +363,12 @@ jobs:
         run: clients/windows/packaging/build-msi.ps1
       - name: Verify install, launcher and uninstall
         shell: pwsh
-        run: clients/windows/packaging/test-msi.ps1 -Msi (Resolve-Path clients/windows/packaging/out/Freefall-0.2.0-x64.msi).Path
+        run: clients/windows/packaging/test-msi.ps1 -Msi (Resolve-Path clients/windows/packaging/out/SaiVaAI-0.2.1-x64.msi).Path
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: freefall-windows-msi
+          name: saiva-ai-windows-msi
           path: |
-            clients/windows/packaging/out/Freefall-0.2.0-x64.msi
-            clients/windows/packaging/out/Freefall-0.2.0-x64.msi.sha256
+            clients/windows/packaging/out/SaiVaAI-0.2.1-x64.msi
+            clients/windows/packaging/out/SaiVaAI-0.2.1-x64.msi.sha256
           if-no-files-found: error
           retention-days: 7

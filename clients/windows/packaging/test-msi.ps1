@@ -4,12 +4,12 @@ param([Parameter(Mandatory = $true)] [string] $Msi)
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $Msi = (Resolve-Path -LiteralPath $Msi).Path
-$Root = Join-Path $env:ProgramFiles "Freefall"
-$Shortcut = Join-Path ([Environment]::GetFolderPath("CommonPrograms")) "Freefall\Freefall.lnk"
+$Root = Join-Path $env:ProgramFiles "SaiVa AI"
+$Shortcut = Join-Path ([Environment]::GetFolderPath("CommonPrograms")) "SaiVa AI\SaiVa AI.lnk"
 $LogDirectory = Join-Path ([IO.Path]::GetTempPath()) ("freefall-msi-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $LogDirectory | Out-Null
 if ((Test-Path -LiteralPath $Root) -or (Test-Path -LiteralPath $Shortcut)) {
-  throw "The smoke test requires a clean machine without Freefall installed"
+  throw "The smoke test requires a clean machine without SaiVa AI installed"
 }
 $InstallAttempted = $false
 $Launcher = $null
@@ -20,7 +20,7 @@ function Invoke-Msi([string] $Operation, [string] $Log) {
 try {
   $InstallAttempted = $true
   Invoke-Msi "/i" (Join-Path $LogDirectory "install.log")
-  foreach ($Name in @("freefall-windows", "freefall-native-preview", "freefall-audio-preview", "freefall-live-preview", "freefall-live-window", "freefall-app", "freefall-mcp")) {
+  foreach ($Name in @("freefall-windows", "freefall-native-preview", "freefall-audio-preview", "freefall-live-preview", "freefall-live-window", "SaiVaAI", "SaiVaAI-mcp")) {
     if (-not (Test-Path -LiteralPath (Join-Path $Root "bin\$Name.exe") -PathType Leaf)) { throw "Installed binary missing: $Name" }
   }
   $Python = Join-Path $Root "brain\python\python.exe"
@@ -28,7 +28,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "Installed Python brain failed import" }
   if (-not (Test-Path -LiteralPath $Shortcut -PathType Leaf)) { throw "Start menu shortcut missing" }
   & (Join-Path $PSScriptRoot "test-preview-launcher.ps1") -PreviewDirectory $Root -Python $Python
-  $Launcher = Start-Process -FilePath (Join-Path $Root "bin\freefall-app.exe") -PassThru
+  $Launcher = Start-Process -FilePath (Join-Path $Root "bin\SaiVaAI.exe") -PassThru
   $Deadline = [DateTime]::UtcNow.AddSeconds(20)
   do {
     Start-Sleep -Milliseconds 200
@@ -47,7 +47,7 @@ try {
   }
   if ($InstallAttempted) {
     Invoke-Msi "/x" (Join-Path $LogDirectory "uninstall.log")
-    if ((Test-Path -LiteralPath (Join-Path $Root "bin\freefall-app.exe")) -or (Test-Path -LiteralPath $Shortcut)) {
+    if ((Test-Path -LiteralPath (Join-Path $Root "bin\SaiVaAI.exe")) -or (Test-Path -LiteralPath $Shortcut)) {
       throw "Installed executable or shortcut remained after uninstall"
     }
     Write-Host "MSI uninstall verified."

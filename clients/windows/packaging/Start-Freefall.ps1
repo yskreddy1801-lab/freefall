@@ -2,7 +2,7 @@
 # No key is accepted here; cloud applications use Windows Credential Manager.
 [CmdletBinding()]
 param(
-  [ValidateSet("Simulated", "OfflineBrain", "OfflineCapture", "OfflinePrivate", "LocalAudio", "LocalSpeech", "LocalDuplex", "CloudSynthetic", "CloudCapture", "CloudPrivate", "CloudBackground", "CloudDrive", "CloudGuide", "CloudLive", "CloudLiveScreen")]
+  [ValidateSet("Simulated", "OfflineBrain", "OfflineCapture", "OfflinePrivate", "LocalAudio", "LocalSpeech", "LocalDuplex", "CloudSynthetic", "CloudCapture", "CloudPrivate", "CloudPrivateMcp", "CloudBackground", "CloudDrive", "CloudGuide", "CloudLive", "CloudLiveScreen")]
   [string] $Mode = "Simulated",
   [string] $Python,
   [string] $Provider,
@@ -11,7 +11,7 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $Bin = Join-Path $PSScriptRoot "bin"
-$Cloud = $Mode -in @("CloudSynthetic", "CloudCapture", "CloudPrivate", "CloudBackground", "CloudDrive", "CloudGuide", "CloudLive", "CloudLiveScreen")
+$Cloud = $Mode -in @("CloudSynthetic", "CloudCapture", "CloudPrivate", "CloudPrivateMcp", "CloudBackground", "CloudDrive", "CloudGuide", "CloudLive", "CloudLiveScreen")
 if ($Cloud) {
   if ($Mode -in @("CloudLive", "CloudLiveScreen")) {
     if ($Provider -cnotmatch '\Aopenai-realtime:[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z' -or $Provider.Contains("..")) {
@@ -27,7 +27,7 @@ if ($Cloud) {
 if ($Mode -notin @("Simulated", "LocalAudio")) {
   if (-not $Python) { $Python = Join-Path $PSScriptRoot "brain\python\python.exe" }
   if (-not [IO.Path]::IsPathRooted($Python) -or -not (Test-Path -LiteralPath $Python -PathType Leaf)) {
-    throw "An absolute trusted Python executable with Freefall installed is required."
+    throw "An absolute trusted Python executable with the SaiVa AI runtime installed is required."
   }
   $Python = (Resolve-Path -LiteralPath $Python).Path
 }
@@ -43,6 +43,7 @@ switch ($Mode) {
   "CloudSynthetic" { $LaunchArgs = @("--cloud-vault-synthetic", $Python, $Provider) }
   "CloudCapture" { $LaunchArgs = @("--cloud-vault-capture", $Python, $Provider) }
   "CloudPrivate" { $LaunchArgs = @("--cloud-vault-private", $Python, $Provider) }
+  "CloudPrivateMcp" { $LaunchArgs = @("--cloud-vault-private-mcp", $Python, $Provider) }
   "CloudBackground" { $LaunchArgs = @("--cloud-vault-background", $Python, $Provider) }
   "CloudDrive" { $LaunchArgs = @("--cloud-vault-drive", $Python, $Provider) }
   "CloudGuide" { $LaunchArgs = @("--cloud-vault-guide", $Python, $Provider) }

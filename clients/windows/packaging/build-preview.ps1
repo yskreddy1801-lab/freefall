@@ -30,25 +30,27 @@ New-Item -ItemType Directory -Path $WheelDir | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Python wheel build failed" }
 $Wheels = @(Get-ChildItem $WheelDir -File -Filter "*.whl")
 if ($Wheels.Count -ne 1) { throw "Expected exactly one Freefall wheel" }
-Copy-Item (Join-Path $PSScriptRoot "Freefall-preview.cmd") $OutputDirectory
-Copy-Item (Join-Path $PSScriptRoot "Start-Freefall.ps1") $OutputDirectory
+Rename-Item -LiteralPath (Join-Path $Bin "freefall-app.exe") -NewName "SaiVaAI.exe"
+Rename-Item -LiteralPath (Join-Path $Bin "freefall-mcp.exe") -NewName "SaiVaAI-mcp.exe"
+Copy-Item (Join-Path $PSScriptRoot "Freefall-preview.cmd") (Join-Path $OutputDirectory "SaiVaAI-preview.cmd")
+Copy-Item (Join-Path $PSScriptRoot "Start-Freefall.ps1") (Join-Path $OutputDirectory "Start-SaiVaAI.ps1")
 Copy-Item (Join-Path $Root "LICENSE") (Join-Path $OutputDirectory "LICENSE.txt")
 @'
-Freefall Windows developer preview (unsigned, not a production release).
+SaiVa AI Windows developer preview (unsigned, not a production release).
 No Rust or Cargo needed on the test PC.
 Install trusted 64-bit Python 3.12 if needed.
 From PowerShell in this directory:
   $python = (python -c "import sys; print(sys.executable)").Trim()
   $wheel = (Get-ChildItem .\wheel\*.whl).FullName
   & $python -m pip install $wheel
-  & .\bin\freefall-app.exe --python $python
-Or use the legacy console launcher: .\Freefall-preview.cmd $python
+  & .\bin\SaiVaAI.exe --python $python
+Or use the legacy console launcher: .\SaiVaAI-preview.cmd $python
 The launcher starts no capture or network session automatically.
 Use disposable test applications and non-sensitive screen contents.
-For additional modes, run .\Start-Freefall.ps1 -Mode LocalSpeech -Python $python
+For additional modes, run .\Start-SaiVaAI.ps1 -Mode LocalSpeech -Python $python
 For cloud voice, provision the Generic Credential Freefall/desktop/provider/openai
 using Windows Credential Manager, then run:
-  .\Start-Freefall.ps1 -Mode CloudLive -Python $python -Provider openai-realtime:MODEL
+  .\Start-SaiVaAI.ps1 -Mode CloudLive -Python $python -Provider openai-realtime:MODEL
 Replace MODEL with an actual Realtime model available to your API account.
 Cloud modes require separate provider configuration and consent.
 This preview does not yet implement full macOS feature parity.

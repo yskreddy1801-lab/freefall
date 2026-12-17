@@ -6,7 +6,7 @@ set "PY=%~dp0brain\python\python.exe"
 if not "%~1"=="" set "PY=%~f1"
 :menu
 echo.
-echo Freefall Windows developer preview
+echo SaiVa AI Windows developer preview
 echo 1. Simulated desktop
 echo 2. Offline screen capture
 echo 3. Offline private-app capture
@@ -40,6 +40,6 @@ if not exist "%PY%" goto missingpython
 "%BIN%\freefall-live-window.exe" --local-device "%PY%"
 goto menu
 :missingpython
-echo A trusted Python 3.12 executable with Freefall installed is required.
+echo A trusted Python 3.12 executable with the SaiVa AI runtime installed is required.
 echo Run this launcher again with its absolute path as the first argument.
 goto menu

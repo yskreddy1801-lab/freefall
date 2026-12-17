@@ -1,4 +1,4 @@
-# Windows acceptance gates
+# SaiVa AI — Windows acceptance gates
 
 Status: developer preview, not a signed or verified release. Do not treat a
 successful build as proof that real hardware, provider accounts or UIA work.
@@ -13,7 +13,7 @@ recordings in the test report.
 | Gate | Action | Expected result |
 | --- | --- | --- |
 | Installation | Install candidate; open Start menu shortcut; uninstall | No automatic capture or network; clean removal |
-| Launcher | Select all 15 modes; close each child before switching | Correct executable and exact arguments; one active child |
+| Launcher | Select all 16 modes; close each child before switching | Correct executable and exact arguments; one active child |
 | Credentials | Missing/wrong credential; malformed provider identifier | No provider request or credential exposure |
 | Simulation | Submit a request without Python or provider | Synthetic reply; no device or real input |
 | Private capture | Put another window over selected fixture; exit target | Other process excluded; capture stops on target exit |
@@ -46,7 +46,7 @@ companion. Native MCP supports private read-only attachment; acting MCP tools re
 Open **Private AI + local MCP** and approve both dialogs. The owned brain writes
 a per-session descriptor named `desktop-mcp-<port>.json` under the current
 Windows user's `.freefall` directory. Configure a trusted MCP client to launch
-`bin\freefall-mcp.exe` with the absolute path to that descriptor as its sole
+`bin\SaiVaAI-mcp.exe` with the absolute path to that descriptor as its sole
 argument. Never share the descriptor or token. The bridge verifies the TCP
 peer PID before sending the token and has no local fallback. Observe, task
 list/status, read-only questions and cancellation are available. Raw actions,

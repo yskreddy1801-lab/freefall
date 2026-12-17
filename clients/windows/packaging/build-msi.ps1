@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Build the Freefall MSI for Windows x64: the client and the bundled brain.
+  Build the SaiVa AI MSI for Windows x64: the client and the bundled brain.
 
 .DESCRIPTION
   1. cargo build --locked --release of the Windows client and preview applications.
@@ -8,7 +8,7 @@
      x86_64-pc-windows-msvc), checked against the SHA-256 you pass.
   3. The brain installed into it from this checkout with its exactly pinned
      dependencies, wheels only (pip --only-binary=:all:).
-  4. WiX Toolset 5 (pinned) builds out\Freefall-<version>-x64.msi.
+  4. WiX Toolset 5 (pinned) builds out\SaiVaAI-<version>-x64.msi.
 
   It builds a file. It does not sign, upload or publish anything.
   Not run on a real machine yet (see ..\README.md).
@@ -20,7 +20,7 @@ param(
   # Pinned upstream GitHub release asset and its published SHA-256 digest.
   [string] $PythonUrl = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only.tar.gz",
   [ValidatePattern('^[0-9a-fA-F]{64}$')] [string] $PythonSha256 = "b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81",
-  [string] $Version = "0.2.0",
+  [string] $Version = "0.2.1",
   [string] $WixVersion = "5.0.2"
 )
 
@@ -52,8 +52,10 @@ $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Pa
 foreach ($Binary in @("freefall-windows", "freefall-native-preview", "freefall-audio-preview", "freefall-live-preview", "freefall-live-window", "freefall-app", "freefall-mcp")) {
   Copy-Item (Join-Path $TargetDir "release\$Binary.exe") (Join-Path $Stage "bin")
 }
-Copy-Item (Join-Path $Here "Freefall-preview.cmd") $Stage
-Copy-Item (Join-Path $Here "Start-Freefall.ps1") $Stage
+Rename-Item -LiteralPath (Join-Path (Join-Path $Stage "bin") "freefall-app.exe") -NewName "SaiVaAI.exe"
+Rename-Item -LiteralPath (Join-Path (Join-Path $Stage "bin") "freefall-mcp.exe") -NewName "SaiVaAI-mcp.exe"
+Copy-Item (Join-Path $Here "Freefall-preview.cmd") (Join-Path $Stage "SaiVaAI-preview.cmd")
+Copy-Item (Join-Path $Here "Start-Freefall.ps1") (Join-Path $Stage "Start-SaiVaAI.ps1")
 
 Write-Host "2/4 standalone Python, checked"
 $Archive = Join-Path $Out "python.tar.gz"
@@ -118,7 +120,7 @@ if (-not (Test-Path (Join-Path $Tools "wix.exe"))) {
   dotnet tool install --tool-path $Tools wix --version $WixVersion
   if ($LASTEXITCODE -ne 0) { throw "cannot install WiX $WixVersion" }
 }
-$Msi = Join-Path $Out "Freefall-$Version-x64.msi"
+$Msi = Join-Path $Out "SaiVaAI-$Version-x64.msi"
 & (Join-Path $Tools "wix.exe") build (Join-Path $Here "Freefall.wxs") -arch x64 -d "Version=$Version" -d "StageDir=$Stage" -o $Msi
 if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
 

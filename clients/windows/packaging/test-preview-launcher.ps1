@@ -2,8 +2,8 @@
 param([Parameter(Mandatory = $true)] [string] $PreviewDirectory, [Parameter(Mandatory = $true)] [string] $Python)
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
-$Launcher = Join-Path $PreviewDirectory "Start-Freefall.ps1"
-if (-not (Test-Path (Join-Path $PreviewDirectory "bin\freefall-app.exe") -PathType Leaf)) { throw "Native launcher missing" }
+$Launcher = Join-Path $PreviewDirectory "Start-SaiVaAI.ps1"
+if (-not (Test-Path (Join-Path $PreviewDirectory "bin\SaiVaAI.exe") -PathType Leaf)) { throw "Native launcher missing" }
 function Assert-Plan($Mode, $ExpectedBinary, $ExpectedFlag, $Provider = "") {
   $ArgsMap = @{Mode = $Mode; Python = $Python; PlanOnly = $true}
   if ($Provider) { $ArgsMap.Provider = $Provider }
@@ -29,6 +29,7 @@ Assert-Plan "LocalDuplex" "freefall-live-window.exe" "--local-device"
 Assert-Plan "CloudSynthetic" "freefall-native-preview.exe" "--cloud-vault-synthetic" "openai:test-model"
 Assert-Plan "CloudCapture" "freefall-native-preview.exe" "--cloud-vault-capture" "openai:test-model"
 Assert-Plan "CloudPrivate" "freefall-native-preview.exe" "--cloud-vault-private" "openrouter:vendor/model:free"
+Assert-Plan "CloudPrivateMcp" "freefall-native-preview.exe" "--cloud-vault-private-mcp" "openai:test-model"
 Assert-Plan "CloudBackground" "freefall-native-preview.exe" "--cloud-vault-background" "openai:test-model"
 Assert-Plan "CloudDrive" "freefall-native-preview.exe" "--cloud-vault-drive" "openai:test-model"
 Assert-Plan "CloudGuide" "freefall-native-preview.exe" "--cloud-vault-guide" "openai:test-model"
@@ -44,4 +45,4 @@ $Rejected = $false
 try { & $Launcher -Mode Simulated -Provider "openai:test-model" -PlanOnly | Out-Null }
 catch { $Rejected = $true }
 if (-not $Rejected) { throw "Offline mode accepted cloud provider" }
-Write-Host "15 launch plans and 7 negative cases passed; no devices accessed."
+Write-Host "16 launch plans and 7 negative cases passed; no devices accessed."
