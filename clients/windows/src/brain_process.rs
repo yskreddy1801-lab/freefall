@@ -144,6 +144,7 @@ impl BrainProcess {
         token: &str,
         provider: &crate::desktop_provider::PreparedProvider,
         fixture: bool,
+        screen: bool,
     ) -> io::Result<Self> {
         if !python.is_absolute() || !python.is_file() || port == 0 || provider.live_disclosure().is_err() {
             return Err(io::Error::new(
@@ -165,8 +166,14 @@ impl BrainProcess {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if fixture && screen {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "fixture screen sharing forbidden"));
+        }
         if fixture {
             command.arg("--fixture");
+        }
+        if screen {
+            command.arg("--screen");
         }
         Ok(Self {
             child: command.spawn()?,
