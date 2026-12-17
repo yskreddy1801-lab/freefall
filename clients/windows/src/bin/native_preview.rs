@@ -10,9 +10,11 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let private = args
-        .first()
-        .is_some_and(|arg| arg == "--offline-private" || arg == "--cloud-vault-private");
+    let background = args.first().is_some_and(|arg| arg == "--cloud-vault-background");
+    let private = background
+        || args
+            .first()
+            .is_some_and(|arg| arg == "--offline-private" || arg == "--cloud-vault-private");
     let (python, capture, cloud, vault) = match args.as_slice() {
         [] => (None, false, None, false),
         [flag, path] if flag == "--offline-brain" => (Some(std::path::PathBuf::from(path)), false, None, false),
@@ -32,7 +34,8 @@ fn main() {
             true,
         ),
         [flag, path, spec]
-            if (flag == "--cloud-vault-capture" || flag == "--cloud-vault-private") && spec.to_str().is_some() =>
+            if (flag == "--cloud-vault-capture" || flag == "--cloud-vault-private" || flag == "--cloud-vault-background")
+                && spec.to_str().is_some() =>
         {
             (
                 Some(std::path::PathBuf::from(path)),
@@ -48,10 +51,11 @@ fn main() {
             eprintln!("       freefall-native-preview --cloud-vault-synthetic ABSOLUTE_PYTHON VENDOR:MODEL");
             eprintln!("       freefall-native-preview --cloud-vault-capture ABSOLUTE_PYTHON VENDOR:MODEL");
             eprintln!("       freefall-native-preview --cloud-vault-private ABSOLUTE_PYTHON VENDOR:MODEL");
+            eprintln!("       freefall-native-preview --cloud-vault-background ABSOLUTE_PYTHON VENDOR:MODEL");
             std::process::exit(2);
         }
     };
-    if let Err(error) = app::run(python, capture, cloud, vault, private) {
+    if let Err(error) = app::run(python, capture, cloud, vault, private, background) {
         eprintln!("native preview: {error}");
         std::process::exit(1);
     }
@@ -110,6 +114,7 @@ mod app {
         vault: bool,
         prompting: bool,
         private: bool,
+        background: bool,
         apps: Vec<PrivateApp>,
     }
 
@@ -317,9 +322,10 @@ mod app {
                         ui.cloud.clone(),
                         ui.vault,
                         ui.private,
+                        ui.background,
                     ))
                 });
-                let Some((python, capture, cloud, vault, private)) = selection else {
+                let Some((python, capture, cloud, vault, private, background)) = selection else {
                     return;
                 };
                 let app = match private.then(|| selected_app(hwnd)).transpose() {
@@ -398,9 +404,22 @@ mod app {
                         MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
                     ) == IDYES
                 };
+                // The initial sharing approval does not authorize actions.
+                let actions_approved = !background
+                    || (approved
+                        && !UI.with_borrow(|ui| ui.closing)
+                        // SAFETY: second owned native consent dialog; default No.
+                        && unsafe {
+                            MessageBoxW(
+                                Some(hwnd),
+                                w!("Allow Freefall to read the selected application's non-password accessibility controls and values, send that data to the selected provider, and operate its supported controls? Buttons and text may change real data. Raw mouse and keyboard injection and confirmation-required operations are denied. Use a disposable test app. Stop or Close ends permission. Approve private background actions?"),
+                                w!("Freefall private action consent"),
+                                MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
+                            ) == IDYES
+                        });
                 let allowed = UI.with_borrow_mut(|ui| {
                     ui.prompting = false;
-                    approved && !ui.closing && !ui.preview.is_open()
+                    approved && actions_approved && !ui.closing && !ui.preview.is_open()
                 });
                 if !allowed {
                     render(hwnd);
@@ -409,6 +428,13 @@ mod app {
                 UI.with_borrow_mut(|ui| {
                     if let Some(app) = app {
                         return match (python, prepared) {
+                            (Some(path), Some(provider)) if vault && background => ui.preview.start_cloud_background(
+                                path,
+                                provider,
+                                app,
+                                CaptureDecision::Approved,
+                                CaptureDecision::Approved,
+                            ),
                             (Some(path), Some(provider)) if vault => {
                                 ui.preview
                                     .start_cloud_private(path, provider, app, CaptureDecision::Approved)
@@ -596,6 +622,7 @@ mod app {
         cloud: Option<String>,
         vault: bool,
         private: bool,
+        background: bool,
     ) -> windows::core::Result<()> {
         let offline = python.is_some();
         let cloud_mode = cloud.is_some();
@@ -605,6 +632,7 @@ mod app {
             ui.cloud = cloud;
             ui.vault = vault;
             ui.private = private;
+            ui.background = background;
         });
         if capture {
             // SAFETY: before creating any window, align capture coordinates
@@ -629,7 +657,9 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                if private && cloud_mode {
+                if background {
+                    w!("Freefall — private background actions")
+                } else if private && cloud_mode {
                     w!("Freefall — private cloud sharing")
                 } else if private {
                     w!("Freefall — private application sharing")
@@ -651,7 +681,9 @@ mod app {
             child(
                 hwnd,
                 w!("STATIC"),
-                if private && cloud_mode {
+                if background {
+                    w!("PRIVATE BACKGROUND — approved UI Automation actions only")
+                } else if private && cloud_mode {
                     w!("PRIVATE CLOUD — selected application only; Stop to end")
                 } else if private {
                     w!("PRIVATE — selected application only; local offline brain")
