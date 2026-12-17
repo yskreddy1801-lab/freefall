@@ -37,6 +37,10 @@ path = "src/bin/live_window.rs"
 name = "freefall-app"
 path = "src/bin/freefall_app.rs"
 
+[[bin]]
+name = "freefall-mcp"
+path = "src/bin/freefall_mcp.rs"
+
 [dependencies]
 freefall-client-core.workspace = true
 serde_json.workspace = true

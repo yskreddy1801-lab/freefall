@@ -77,7 +77,7 @@ fn matches_endpoint(address: u32, port: u32, endpoint: SocketAddrV4) -> bool {
 }
 
 /// Check the reverse tuple (server-side established socket), not just a listener.
-fn owns_connection(stream: &TcpStream, pid: u32) -> Result<(), String> {
+pub fn owns_connection(stream: &TcpStream, pid: u32) -> Result<(), String> {
     let (SocketAddr::V4(client), SocketAddr::V4(server)) = (
         stream.local_addr().map_err(|e| e.to_string())?,
         stream.peer_addr().map_err(|e| e.to_string())?,

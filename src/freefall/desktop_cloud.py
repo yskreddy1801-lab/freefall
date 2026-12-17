@@ -21,7 +21,7 @@ from websockets.exceptions import ConnectionClosed
 
 from .desktop_provider import prepare, resolve
 from .providers import Message, ProviderError
-from .server import Hub
+from .server import Hub, _start_windows_control, socket_path
 from .server.session import Session
 
 _ALLOWED = frozenset(
@@ -202,6 +202,23 @@ async def read_only_answer(provider, frame, text, max_tokens):
 
 
 class DesktopSession(Session):
+    async def call(self, op, **args):
+        # MCP never switches mode/model, acts, or falls back to local capture.
+        if self.local or self.mode != "dry-run":
+            raise ValueError("private MCP session unavailable")
+        if op in ("observe", "tasks", "stop") and not args:
+            return await super().call(op)
+        if op == "task_status" and set(args) == {"id"} and type(args["id"]) is int and args["id"] > 0:
+            return await super().call(op, **args)
+        if (
+            op == "run_task"
+            and set(args) == {"text"}
+            and isinstance(args["text"], str)
+            and 0 < len(args["text"].strip()) <= 2048
+        ):
+            return await super().call(op, **args)
+        raise ValueError("operation not allowed in private MCP")
+
     async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
         if self.mode == "dry-run":
             # Explicit provider selection bypasses instant-command matching.
@@ -261,6 +278,7 @@ class DesktopHub(Hub):
                     drive=self.drive,
                 )
             )
+            self.sessions.add(session)
             frames = PrivateFrames() if self.private_app else None
             async for msg in ws:
                 checked = checked_message(
@@ -278,12 +296,16 @@ class DesktopHub(Hub):
             # Do not disclose raw exceptions or request contents.
             await ws.close(1008, "desktop protocol rejected")
         finally:
+            self.sessions.discard(session)
             await session.close()
 
 
 async def run(
-    port, token, spec, endpoint, *, launch_only=False, private_app=None, background=False, guide=False, drive=False
+    port, token, spec, endpoint, *, launch_only=False, private_app=None, background=False, guide=False, drive=False,
+    private_mcp=False,
 ):
+    if private_mcp and (sys.platform != "win32" or not private_app or launch_only or background or guide or drive):
+        raise ValueError("MCP requires an approved private read-only Windows session")
     logger = logging.getLogger("freefall.desktop.cloud")
     logger.setLevel(logging.WARNING)
     logger.propagate = False
@@ -310,7 +332,12 @@ async def run(
             logger=logger,
             process_request=hub.authorize_handshake,
         ):
-            await asyncio.to_thread(sys.stdin.buffer.read)
+            if private_mcp:
+                path = socket_path(port).with_name(f"desktop-mcp-{port}.json")
+                async with await _start_windows_control(hub, path, include_pid=True):
+                    await asyncio.to_thread(sys.stdin.buffer.read)
+            else:
+                await asyncio.to_thread(sys.stdin.buffer.read)
 
 
 def main():
@@ -323,6 +350,7 @@ def main():
     parser.add_argument("--background", action="store_true")
     parser.add_argument("--guide", action="store_true")
     parser.add_argument("--drive", action="store_true")
+    parser.add_argument("--private-mcp", action="store_true")
     args = parser.parse_args()
     token = os.environ.pop("FREEFALL_DESKTOP_SESSION_TOKEN", "")
     if not 1 <= args.port <= 65535 or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
@@ -352,6 +380,7 @@ def main():
             background=args.background,
             guide=args.guide,
             drive=args.drive,
+            private_mcp=args.private_mcp,
         )
     )
     return 0

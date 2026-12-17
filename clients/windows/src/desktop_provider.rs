@@ -23,6 +23,7 @@ pub struct PreparedProvider {
     endpoint: String,
     credential_env: String,
     credential: OsString,
+    private_mcp: bool,
 }
 
 fn valid_model(model: &str) -> bool {
@@ -129,6 +130,7 @@ impl PreparedProvider {
             endpoint,
             credential_env,
             credential,
+            private_mcp: false,
         })
     }
 
@@ -137,6 +139,16 @@ impl PreparedProvider {
         let spec = "openai:test-model";
         let (endpoint, name) = route(spec).unwrap();
         Self::new(spec, endpoint, name, "test-only-credential".into()).unwrap()
+    }
+
+    /// Call only after the separate private MCP sharing disclosure.
+    pub fn approve_private_mcp(mut self) -> Self {
+        self.private_mcp = true;
+        self
+    }
+
+    pub(crate) fn private_mcp(&self) -> bool {
+        self.private_mcp
     }
 
     pub fn spec(&self) -> &str {

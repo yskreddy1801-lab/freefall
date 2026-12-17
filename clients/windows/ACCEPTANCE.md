@@ -41,3 +41,16 @@ credentials and separately approved test data. Guide is legacy highlights,
 not full drawing parity. The status HUD is not the complete macOS animated
 companion. Native MCP attachment to an approved owned session is not yet
 implemented. Installer signing and physical acceptance remain release gates.
+
+
+### Private MCP mode
+Open **Private AI + local MCP** and approve both dialogs. The owned brain writes
+a per-session descriptor named `desktop-mcp-<port>.json` under the current
+Windows user's `.freefall` directory. Configure a trusted MCP client to launch
+`bin\freefall-mcp.exe` with the absolute path to that descriptor as its sole
+argument. Never share the descriptor or token. The bridge verifies the TCP
+peer PID before sending the token and has no local fallback. Observe, task
+list/status, read-only questions and cancellation are available. Raw actions,
+provider/mode changes and other operations are denied. Stop the native session
+and verify the descriptor is removed and requests fail. This mode does not
+provide full upstream MCP action parity.

@@ -10,10 +10,12 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mcp = args.first().is_some_and(|arg| arg == "--cloud-vault-private-mcp");
     let background = args.first().is_some_and(|arg| arg == "--cloud-vault-background");
     let guide = args.first().is_some_and(|arg| arg == "--cloud-vault-guide");
     let drive = args.first().is_some_and(|arg| arg == "--cloud-vault-drive");
-    let private = drive
+    let private = mcp
+        || drive
         || background
         || args
             .first()
@@ -39,6 +41,7 @@ fn main() {
         [flag, path, spec]
             if (flag == "--cloud-vault-capture"
                 || flag == "--cloud-vault-private"
+                || flag == "--cloud-vault-private-mcp"
                 || flag == "--cloud-vault-background"
                 || flag == "--cloud-vault-guide"
                 || flag == "--cloud-vault-drive")
@@ -62,7 +65,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(error) = app::run(python, capture, cloud, vault, private, background, guide, drive) {
+    if let Err(error) = app::run(python, capture, cloud, vault, private, background, guide, drive, mcp) {
         eprintln!("native preview: {error}");
         std::process::exit(1);
     }
@@ -132,6 +135,7 @@ mod app {
         background: bool,
         guide: bool,
         drive: bool,
+        mcp: bool,
         apps: Vec<PrivateApp>,
         hud: bool,
         ptt_until: Option<Instant>,
@@ -509,9 +513,10 @@ mod app {
                         ui.background,
                         ui.guide,
                         ui.drive,
+                        ui.mcp,
                     ))
                 });
-                let Some((python, capture, cloud, vault, private, background, guide, drive)) = selection else {
+                let Some((python, capture, cloud, vault, private, background, guide, drive, mcp)) = selection else {
                     return;
                 };
                 let app = match private.then(|| selected_app(hwnd)).transpose() {
@@ -609,9 +614,23 @@ mod app {
                                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
                             ) == IDYES
                         });
+                // Separate approval to expose this private read-only session to a local MCP client.
+                let mcp_approved = !mcp
+                    || (approved
+                        && !UI.with_borrow(|ui| ui.closing)
+                        && unsafe {
+                            MessageBoxW(
+                                Some(hwnd),
+                                w!(
+                                    "Allow a local MCP client with access to the session descriptor in your Windows user profile to read this selected application's screenshots, submit read-only questions to the approved provider, inspect tasks and cancel tasks? The MCP client may retain or forward screenshots. No computer actions, mode changes or provider changes are allowed. Stop session or Close revokes access."
+                                ),
+                                w!("Freefall private MCP consent"),
+                                MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
+                            ) == IDYES
+                        });
                 let allowed = UI.with_borrow_mut(|ui| {
                     ui.prompting = false;
-                    approved && actions_approved && !ui.closing && !ui.preview.is_open()
+                    approved && actions_approved && mcp_approved && !ui.closing && !ui.preview.is_open()
                 });
                 if !allowed {
                     render(hwnd);
@@ -636,7 +655,12 @@ mod app {
                             ),
                             (Some(path), Some(provider)) if vault => {
                                 ui.preview
-                                    .start_cloud_private(path, provider, app, CaptureDecision::Approved)
+                                    .start_cloud_private(
+                                        path,
+                                        if mcp { provider.approve_private_mcp() } else { provider },
+                                        app,
+                                        CaptureDecision::Approved,
+                                    )
                             }
                             (Some(_), Some(_)) => Err("private cloud sharing requires Windows vault mode".into()),
                             (Some(path), None) => {
@@ -852,6 +876,7 @@ mod app {
         background: bool,
         guide: bool,
         drive: bool,
+        mcp: bool,
     ) -> windows::core::Result<()> {
         let offline = python.is_some();
         let cloud_mode = cloud.is_some();
@@ -864,6 +889,7 @@ mod app {
             ui.background = background;
             ui.guide = guide;
             ui.drive = drive;
+            ui.mcp = mcp;
         });
         if capture {
             // SAFETY: before creating any window, align capture coordinates
@@ -888,7 +914,9 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                if drive {
+                if mcp {
+                    w!("Freefall — private MCP assistant")
+                } else if drive {
                     w!("Freefall — private Drive")
                 } else if guide {
                     w!("Freefall — visual Guide")
@@ -916,7 +944,9 @@ mod app {
             child(
                 hwnd,
                 w!("STATIC"),
-                if drive {
+                if mcp {
+                    w!("PRIVATE MCP — approved local client; Stop to revoke")
+                } else if drive {
                     w!("PRIVATE DRIVE — selected foreground app only; Stop or Esc twice")
                 } else if guide {
                     w!("GUIDE — read-only visual guidance; primary display shared")

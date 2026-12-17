@@ -20,7 +20,7 @@ function Invoke-Msi([string] $Operation, [string] $Log) {
 try {
   $InstallAttempted = $true
   Invoke-Msi "/i" (Join-Path $LogDirectory "install.log")
-  foreach ($Name in @("freefall-windows", "freefall-native-preview", "freefall-audio-preview", "freefall-live-preview", "freefall-live-window", "freefall-app")) {
+  foreach ($Name in @("freefall-windows", "freefall-native-preview", "freefall-audio-preview", "freefall-live-preview", "freefall-live-window", "freefall-app", "freefall-mcp")) {
     if (-not (Test-Path -LiteralPath (Join-Path $Root "bin\$Name.exe") -PathType Leaf)) { throw "Installed binary missing: $Name" }
   }
   $Python = Join-Path $Root "brain\python\python.exe"

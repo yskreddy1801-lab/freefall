@@ -21,7 +21,7 @@ try {
 } finally {
   $env:RUSTFLAGS = $PreviousFlags
 }
-foreach ($Binary in @("freefall-windows", "freefall-native-preview", "freefall-audio-preview", "freefall-live-preview", "freefall-live-window", "freefall-app")) {
+foreach ($Binary in @("freefall-windows", "freefall-native-preview", "freefall-audio-preview", "freefall-live-preview", "freefall-live-window", "freefall-app", "freefall-mcp")) {
   Copy-Item (Join-Path $Target "release\$Binary.exe") $Bin
 }
 $WheelDir = Join-Path $OutputDirectory "wheel"

@@ -234,6 +234,12 @@ impl BrainProcess {
             command.arg("--private-app").arg(name);
         }
         use freefall_client_core::protocol::Mode;
+        if provider.private_mcp() {
+            if launch_only || private_app.is_none() || mode != Mode::DryRun {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "MCP requires private read-only mode"));
+            }
+            command.arg("--private-mcp");
+        }
         match mode {
             Mode::DryRun => {}
             Mode::Background | Mode::Drive => {
