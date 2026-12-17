@@ -333,7 +333,11 @@ fn start_cloud_mode(
             }
             backends.capture = Box::new(win::capture::WinCapture::primary_only(scope.binding())?);
             if matches!(mode, Mode::Background | Mode::Drive) {
-                backends.ax = Box::new(win::ax::WinAx::new()?);
+                backends.ax = Box::new(if mode == Mode::Drive {
+                    win::ax::WinAx::new_for_drive()?
+                } else {
+                    win::ax::WinAx::new()?
+                });
                 backends.input = if mode == Mode::Drive {
                     Box::new(win::input::PrivateDriveInput::new(scope.binding().ok_or("private target required")?))
                 } else {

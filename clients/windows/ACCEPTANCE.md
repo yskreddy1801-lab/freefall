@@ -1,0 +1,37 @@
+# Windows acceptance gates
+
+Status: developer preview, not a signed or verified release. Do not treat a
+successful build as proof that real hardware, provider accounts or UIA work.
+
+Run the automated CI gates on the exact release candidate commit first. Then
+test on a non-elevated Windows 11 account with a disposable Notepad/fixture
+application, non-sensitive sample content and headphones. Record the commit,
+Windows build, DPI, provider model, audio device and outcome for each test.
+Never include keys, actual credentials, screenshots of private data or audio
+recordings in the test report.
+
+| Gate | Action | Expected result |
+| --- | --- | --- |
+| Installation | Install candidate; open Start menu shortcut; uninstall | No automatic capture or network; clean removal |
+| Launcher | Select all 15 modes; close each child before switching | Correct executable and exact arguments; one active child |
+| Credentials | Missing/wrong credential; malformed provider identifier | No provider request or credential exposure |
+| Simulation | Submit a request without Python or provider | Synthetic reply; no device or real input |
+| Private capture | Put another window over selected fixture; exit target | Other process excluded; capture stops on target exit |
+| Local speech | Deny/approve recording; transcribe; Stop mid-task | No recording on denial; draft only; cancellation wins |
+| Global push-to-talk | Arm; hold/release; expire; disarm while held | One recording, local only; no auto-send; no repeat |
+| Live audio | Deny mic/speaker; then approved test with headphones | No media on denial; voice/transcripts; Stop closes media |
+| Live screen | Deny screen separately; approve on non-sensitive desktop | No screen on denial; bounded JPEGs and separate approval |
+| Realtime barge-in | Interrupt a spoken reply | Old queued audio discarded; new reply can continue |
+| Guide | Ask where a known fixture button is; Clear; Stop | Read-only mapped highlight, bounded lifetime; no input |
+| Companion | Toggle status HUD during session and close | No focus takeover; capture exclusion; cleanup |
+| Background | Approve private fixture only; request supported UIA action | Target-only action, no raw input, no confirmation bypass |
+| Private Drive | Switch focus away, request action, try password field | No foreign input; deny unknown or sensitive keyboard focus |
+| Emergency stop | Stop/Close/Esc twice where supported; revoke session | No new commands, media or held keys after cleanup |
+| Performance | Repeat approved sessions; observe memory, CPU and latency | No unbounded growth or leaked child/worker processes |
+| Packaging | Verify SHA256SUMS and staged Python; MSI smoke | Install/launch/uninstall with trusted bundled files |
+
+Remaining limits: foreground loss cancels Live; real cloud providers require
+credentials and separately approved test data. Guide is legacy highlights,
+not full drawing parity. The status HUD is not the complete macOS animated
+companion. Native MCP attachment to an approved owned session is not yet
+implemented. Installer signing and physical acceptance remain release gates.

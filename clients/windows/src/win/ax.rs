@@ -58,6 +58,7 @@ pub struct WinAx {
     /// Live elements of the last read, indexed by `UiaElement::handle`.
     store: Vec<IUIAutomationElement>,
     last: Vec<UiaElement>,
+    foreground_only: bool,
 }
 
 impl WinAx {
@@ -79,8 +80,16 @@ impl WinAx {
                 cache,
                 store: Vec::new(),
                 last: Vec::new(),
+                foreground_only: false,
             })
         }
+    }
+
+    /// Use the same foreground restriction for AX actions as the HID backend.
+    pub fn new_for_drive() -> Result<Self, String> {
+        let mut ax = Self::new()?;
+        ax.foreground_only = true;
+        Ok(ax)
     }
 
     /// One cached element to the pure struct; its value read only when allowed.
@@ -200,12 +209,18 @@ impl Accessibility for WinAx {
     }
 
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
+        if self.foreground_only {
+            super::input::require_foreground(target)?;
+        }
         let start = probe::memo_start_time();
         let found = uia::locate(&self.last, element, &start, target)
             .ok_or("stale_target")?
             .clone();
         let live = self.store.get(found.handle).ok_or("stale_target")?.clone();
         let mut e = found;
+        // Cached identity and password status may have changed since the
+        // tree read. Refuse unknown or newly sensitive controls.
+        check_live_element(&live, target)?;
         e.patterns = Self::patterns(&live);
         // The current text, to append to (never read for a password field:
         // plan_act refuses those before anything is read or written).
@@ -226,6 +241,10 @@ impl Accessibility for WinAx {
             None
         };
         let act = uia::plan_act(&e, action, current.as_deref())?;
+        check_live_element(&live, target)?;
+        if self.foreground_only {
+            super::input::require_foreground(target)?;
+        }
         // SAFETY: pattern calls on a live element of the bound target.
         unsafe {
             match &act {
@@ -253,4 +272,37 @@ impl Accessibility for WinAx {
         .map_err(err("act"))?;
         Ok(act.via())
     }
+}
+
+
+/// Revalidate live element ownership and password status before accessing it.
+fn check_live_element(element: &IUIAutomationElement, target: TargetBinding) -> Result<(), String> {
+    // SAFETY: read-only UIA properties on the owner COM thread. No values read.
+    let (pid, password) = unsafe {
+        (
+            element.CurrentProcessId().map_err(err("current process"))?,
+            element.CurrentIsPassword().map_err(err("current password status"))?,
+        )
+    };
+    if pid < 0 || pid as u32 != target.pid || probe::start_time(target.pid) != Some(target.start_time) {
+        return Err("stale_target".into());
+    }
+    if password.as_bool() {
+        return Err("secure text fields are never operated by the assistant".into());
+    }
+    Ok(())
+}
+
+/// Raw private Drive keyboard input is not allowed if the focused control
+/// cannot be verified. No field contents or names are inspected here.
+pub(super) fn require_safe_keyboard_focus(target: TargetBinding) -> Result<(), String> {
+    super::input::require_foreground(target)?;
+    // SAFETY: the worker owns an initialized MTA and these UIA interfaces.
+    let element = unsafe {
+        let uia: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).map_err(err("CUIAutomation"))?;
+        uia.GetFocusedElement().map_err(err("focused control"))?
+    };
+    check_live_element(&element, target)?;
+    super::input::require_foreground(target)
 }

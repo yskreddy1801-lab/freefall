@@ -44,6 +44,15 @@ fn owned_by(h: HWND, target: TargetBinding) -> bool {
     !h.0.is_null() && probe::pid_of(h) == target.pid && probe::start_time(target.pid) == Some(target.start_time)
 }
 
+/// Shared by both HID and UI Automation actions in the private Drive route.
+pub(super) fn require_foreground(target: TargetBinding) -> Result<(), String> {
+    // SAFETY: a read-only query, including PID/start-time validation.
+    if !owned_by(unsafe { GetForegroundWindow() }, target) {
+        return Err("bring the approved target to the foreground".into());
+    }
+    Ok(())
+}
+
 /// The target's control that takes keys: the thread's focus window; when
 /// that is null (the app is in the background, so Windows reports no
 /// focus), the caret's window, then the thread's active window, then the
@@ -334,11 +343,11 @@ impl Input for PrivateDriveInput {
             return Err("private Drive target mismatch".into());
         }
         crate::private_drive::validate(events)?;
-        // SAFETY: query the foreground window, then revalidate the approved
-        // process identity before sending the single bounded batch.
-        if !owned_by(unsafe { GetForegroundWindow() }, self.target) {
-            return Err("bring the approved target to the foreground".into());
+        require_foreground(self.target)?;
+        if crate::private_drive::requires_keyboard_focus(events) {
+            super::ax::require_safe_keyboard_focus(self.target)?;
         }
+        require_foreground(self.target)?;
         self.inner.post(events, mode, target)
     }
 

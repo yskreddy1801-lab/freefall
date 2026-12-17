@@ -231,7 +231,13 @@ async def run(
             raise ValueError("approved endpoint changed")
         cfg = prepare(spec, directory)
         hub = DesktopHub(
-            cfg, token, launch_only=launch_only, private_app=private_app, background=background, guide=guide, drive=drive
+            cfg,
+            token,
+            launch_only=launch_only,
+            private_app=private_app,
+            background=background,
+            guide=guide,
+            drive=drive,
         )
         async with serve(
             hub.websocket,

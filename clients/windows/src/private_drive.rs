@@ -2,6 +2,16 @@
 //! commands or allow a global shortcut, clipboard action or delayed batch.
 use freefall_client_core::plan::PlannedEvent;
 
+/// Raw keyboard batches must additionally prove a live non-password focus.
+pub fn requires_keyboard_focus(events: &[PlannedEvent]) -> bool {
+    events.iter().any(|event| {
+        matches!(
+            event,
+            PlannedEvent::Unicode { .. } | PlannedEvent::KeyDown { .. } | PlannedEvent::KeyUp { .. }
+        )
+    })
+}
+
 pub fn validate(events: &[PlannedEvent]) -> Result<(), String> {
     use PlannedEvent::*;
     if events.is_empty() || events.len() > 7 {
@@ -41,7 +51,11 @@ mod tests {
         let down = MouseDown { button: Button::Left };
         let up = MouseUp { button: Button::Left };
         assert!(validate(&[point.clone(), down.clone(), up.clone()]).is_ok());
-        assert!(validate(&[Unicode { text: "hello".into() }]).is_ok());
+        let text = [Unicode { text: "hello".into() }];
+        assert!(validate(&text).is_ok());
+        assert!(requires_keyboard_focus(&text));
+        assert!(requires_keyboard_focus(&[KeyDown { key: "tab".into() }]));
+        assert!(!requires_keyboard_focus(&[point.clone(), down.clone(), up.clone()]));
         assert!(validate(&[point.clone(), down.clone(), point, up]).is_err());
         assert!(validate(&[down]).is_err());
         assert!(validate(&[Unicode { text: "hello\n".into() }]).is_err());
