@@ -245,7 +245,10 @@ mod tests {
 
     #[test]
     fn additional_model_routes_are_exact_and_local_has_no_key() {
-        assert_eq!(route("anthropic:claude-test").unwrap().0, "https://api.anthropic.com/v1/messages");
+        assert_eq!(
+            route("anthropic:claude-test").unwrap().0,
+            "https://api.anthropic.com/v1/messages"
+        );
         assert_eq!(
             route("gemini:models/gemini-test").unwrap().0,
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-test:streamGenerateContent?alt=sse"
@@ -258,7 +261,11 @@ mod tests {
         assert!(prepared("ollama:vision-test", "test-only-key").is_err());
         let mut command = Command::new("python");
         local.apply_environment(&mut command);
-        assert!(command.get_envs().all(|(name, _)| RUNTIME_ENV.iter().any(|allowed| name == *allowed)));
+        assert!(
+            command
+                .get_envs()
+                .all(|(name, _)| RUNTIME_ENV.iter().any(|allowed| name == *allowed))
+        );
     }
 
     #[test]

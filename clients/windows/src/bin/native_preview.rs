@@ -124,6 +124,9 @@ mod app {
     const HUD_TOGGLE: i32 = 114;
     const ARM_PTT: i32 = 115;
     const AUTO_VOICE: i32 = 116;
+    const CONFIRM_TEXT: i32 = 117;
+    const CONFIRM_YES: i32 = 118;
+    const CONFIRM_NO: i32 = 119;
     const HOTKEY_ID: i32 = 900;
 
     #[derive(Default)]
@@ -237,6 +240,10 @@ mod app {
         enable(hwnd, DISCARD_SPEECH, discard);
         set_text(hwnd, STATUS, &status);
         set_text(hwnd, REPLY, &reply);
+        let confirmation = UI.with_borrow(|ui| ui.preview.confirmation().map(str::to_owned));
+        set_text(hwnd, CONFIRM_TEXT, confirmation.as_deref().unwrap_or("No action awaiting approval."));
+        enable(hwnd, CONFIRM_YES, confirmation.is_some());
+        enable(hwnd, CONFIRM_NO, confirmation.is_some());
         let (hud, enabled, armed, arm_allowed) = UI.with_borrow(|ui| {
             let status = if !ui.hud || ui.closing || !ui.preview.is_open() {
                 None
@@ -269,9 +276,16 @@ mod app {
         );
         enable(hwnd, ARM_PTT, armed || arm_allowed);
         let (auto, available) = UI.with_borrow(|ui| {
-            (ui.auto_voice.enabled(), !ui.closing && !ui.prompting && ui.preview.phase == Phase::Ready)
+            (
+                ui.auto_voice.enabled(),
+                !ui.closing && !ui.prompting && ui.preview.phase == Phase::Ready,
+            )
         });
-        set_text(hwnd, AUTO_VOICE, if auto { "Auto voice: On" } else { "Auto voice: Off" });
+        set_text(
+            hwnd,
+            AUTO_VOICE,
+            if auto { "Auto voice: On" } else { "Auto voice: Off" },
+        );
         enable(hwnd, AUTO_VOICE, available);
         if HUD.with_borrow_mut(|hud_window| hud_window.update(hud)).is_err() {
             UI.with_borrow_mut(|ui| ui.hud = false);
@@ -436,7 +450,9 @@ mod app {
         let approved = unsafe {
             MessageBoxW(
                 Some(hwnd),
-                w!("Automatically read new assistant replies aloud with the local Windows voice during this session? Nearby people may hear the content. Turn Auto voice off or stop the session to revoke."),
+                w!(
+                    "Automatically read new assistant replies aloud with the local Windows voice during this session? Nearby people may hear the content. Turn Auto voice off or stop the session to revoke."
+                ),
                 w!("SaiVa AI automatic voice consent"),
                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
             ) == IDYES
@@ -648,10 +664,10 @@ mod app {
                             MessageBoxW(
                                 Some(hwnd),
                                 if drive {
-                                    w!("Allow actual pointer clicks, scroll, plain text and limited navigation keys in the selected foreground application, and share its non-password accessibility data? Actions may change real data. Global shortcuts, holds, drags and confirmation-required actions are denied. After Send, bring only the selected app forward. Stop or Esc twice ends consent. Use a disposable app.")
+                                    w!("Allow actual pointer clicks, scroll, plain text and limited navigation keys in the selected foreground application, and share its non-password accessibility data? Actions may change real data. Global shortcuts, holds and drags are denied; sensitive actions require explicit approval. After Send, bring only the selected app forward. Stop or Esc twice ends consent. Use a disposable app.")
                                 } else {
                                     w!(
-                                    "Allow SaiVa AI to read the selected application's non-password accessibility controls and values, send that data to the selected provider, and operate its supported controls? Buttons and text may change real data. Raw mouse and keyboard injection and confirmation-required operations are denied. Use a disposable test app. Stop or Close ends permission. Approve private background actions?"
+                                    "Allow SaiVa AI to read the selected application's non-password accessibility controls and values, send that data to the selected provider, and operate its supported controls? Buttons and text may change real data. Raw mouse and keyboard injection are denied; sensitive actions require explicit approval. Use a disposable test app. Stop or Close ends permission. Approve private background actions?"
                                     )
                                 },
                                 w!("SaiVa AI private action consent"),
@@ -666,9 +682,13 @@ mod app {
                             MessageBoxW(
                                 Some(hwnd),
                                 if background {
-                                    w!("Allow the approved local MCP client to submit tasks that may operate this selected application's supported accessibility controls, read its screenshots and cancel tasks? The client may retain or forward data. Existing action safety checks apply. No mode or provider changes. Stop session revokes access.")
+                                    w!(
+                                        "Allow the approved local MCP client to submit tasks that may operate this selected application's supported accessibility controls, read its screenshots and cancel tasks? The client may retain or forward data. Existing action safety checks apply. No mode or provider changes. Stop session revokes access."
+                                    )
                                 } else {
-                                    w!("Allow a local MCP client to observe the approved private application, submit read-only questions, inspect tasks and cancel tasks? The client may retain or forward screenshots. Stop session revokes access.")
+                                    w!(
+                                        "Allow a local MCP client to observe the approved private application, submit read-only questions, inspect tasks and cancel tasks? The client may retain or forward screenshots. Stop session revokes access."
+                                    )
                                 },
                                 w!("SaiVa AI private MCP consent"),
                                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
@@ -749,6 +769,7 @@ mod app {
             }
             SPEAK => speak_response(hwnd),
             AUTO_VOICE => toggle_auto_voice(hwnd),
+            CONFIRM_YES | CONFIRM_NO => UI.with_borrow_mut(|ui| ui.preview.answer_confirmation(id == CONFIRM_YES)),
             RECORD_SPEECH => speech_command(hwnd, false),
             TRANSCRIBE_SPEECH => speech_command(hwnd, true),
             CLEAR_GUIDE => {
@@ -994,7 +1015,7 @@ mod app {
                 120,
                 120,
                 720,
-                640,
+                730,
                 None,
                 None,
                 Some(instance.into()),
@@ -1180,6 +1201,9 @@ mod app {
                 AUTO_VOICE,
                 [478, 532, 192, 32],
             )?;
+            child(hwnd, w!("STATIC"), w!("No action awaiting approval."), 0, CONFIRM_TEXT, [24, 580, 646, 48])?;
+            child(hwnd, w!("BUTTON"), w!("Approve action"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32, CONFIRM_YES, [24, 632, 200, 34])?;
+            child(hwnd, w!("BUTTON"), w!("Reject action"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32, CONFIRM_NO, [236, 632, 200, 34])?;
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 150, None) == 0 {
                 let error = windows::core::Error::from_thread();

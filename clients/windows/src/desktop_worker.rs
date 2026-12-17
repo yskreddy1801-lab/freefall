@@ -46,6 +46,7 @@ impl UiLease {
 
 pub struct DesktopWorker {
     requests: SyncSender<String>,
+    confirmations: SyncSender<(String, bool)>,
     updates: Receiver<DesktopUpdate>,
     stopping: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
@@ -82,6 +83,7 @@ impl DesktopWorker {
         G: 'static,
     {
         let (requests, input) = mpsc::sync_channel(REQUEST_CAPACITY);
+        let (confirmations, decisions) = mpsc::sync_channel(1);
         let (output, updates) = mpsc::sync_channel(UPDATE_CAPACITY);
         let stopping = Arc::new(AtomicBool::new(false));
         let ready = Arc::new(AtomicBool::new(false));
@@ -101,7 +103,7 @@ impl DesktopWorker {
                     // Declared after the guard so unwinding also releases
                     // the session's thread-affine resources before COM.
                     let mut session = session;
-                    let outcome = run(&mut session, &input, &output, &stop_flag, &ready_flag, &worker_lease);
+                    let outcome = run(&mut session, &input, &decisions, &output, &stop_flag, &ready_flag, &worker_lease);
                     ready_flag.store(false, Ordering::Release);
                     let cleanup = session.stop();
                     drop(session);
@@ -115,6 +117,7 @@ impl DesktopWorker {
             .map_err(|e| e.to_string())?;
         Ok(Self {
             requests,
+            confirmations,
             updates,
             stopping,
             ready,
@@ -140,6 +143,14 @@ impl DesktopWorker {
 
     /// Polling is the UI heartbeat, even when there are no events. A stopped
     /// worker never restarts; callers must open a fresh, approved session.
+    pub fn answer_confirmation(&self, id: String, approved: bool) -> Result<(), String> {
+        if self.stopping.load(Ordering::Acquire) || !self.ready.load(Ordering::Acquire) {
+            return Err("session not ready".into());
+        }
+        self.lease.check(false)?;
+        self.confirmations.try_send((id, approved)).map_err(|_| "confirmation unavailable".into())
+    }
+
     pub fn try_update(&self) -> Result<Option<DesktopUpdate>, String> {
         if !self.stopping.load(Ordering::Acquire) {
             self.lease.check(true)?;
@@ -176,6 +187,7 @@ impl Drop for DesktopWorker {
 fn run<T: Transport>(
     session: &mut DesktopSession<T>,
     input: &Receiver<String>,
+    decisions: &Receiver<(String, bool)>,
     output: &SyncSender<DesktopUpdate>,
     stopping: &AtomicBool,
     ready: &AtomicBool,
@@ -201,6 +213,11 @@ fn run<T: Transport>(
         lease.check(false)?;
         ready.store(available, Ordering::Release);
         if available {
+            if let Ok((id, approved)) = decisions.try_recv() {
+                if !stopping.load(Ordering::Acquire) {
+                    session.answer_confirmation(&id, approved)?;
+                }
+            }
             match input.try_recv() {
                 Ok(text) if !stopping.load(Ordering::Acquire) => {
                     lease.check(false)?;

@@ -73,6 +73,8 @@ pub struct Client<T: Transport> {
     stopped: bool,
     audio_enabled: bool,
     guide_marks: bool,
+    interactive_confirm: bool,
+    pending_confirm: Option<(String, Instant)>,
     voice_sink: Option<VoiceSink>,
     /// The OS user-input monitor (low-level hooks on Windows), polled between
     /// brain messages and before every command, so takeover and Esc twice
@@ -106,6 +108,8 @@ impl<T: Transport> Client<T> {
             stopped: false,
             audio_enabled: false,
             guide_marks: false,
+            interactive_confirm: false,
+            pending_confirm: None,
             voice_sink: None,
             monitor: None,
             log: Vec::new(),
@@ -121,6 +125,39 @@ impl<T: Transport> Client<T> {
             return Err("guide marks require a new full-display Guide session".into());
         }
         self.guide_marks = true;
+        Ok(())
+    }
+
+    /// Interactive confirmations are opt-in for the native acting UI only.
+    pub fn enable_interactive_confirm(&mut self) -> Result<(), String> {
+        if self.session.is_some() || !matches!(self.cfg.mode, Mode::Background | Mode::Drive) {
+            return Err("interactive confirmation requires a new acting session".into());
+        }
+        self.interactive_confirm = true;
+        Ok(())
+    }
+
+    fn send_confirmation(&mut self, confirm_id: String, approved: bool) -> Result<(), String> {
+        self.send(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id, approved })
+    }
+
+    pub fn answer_confirmation(&mut self, id: &str, approved: bool) -> Result<(), String> {
+        let Some((pending, deadline)) = self.pending_confirm.as_ref() else {
+            return Ok(());
+        };
+        if pending != id {
+            return Ok(());
+        }
+        let approved = approved && Instant::now() < *deadline && self.require_active().is_ok();
+        let (pending, _) = self.pending_confirm.take().expect("matched pending confirmation");
+        self.send_confirmation(pending, approved)
+    }
+
+    fn expire_confirmation(&mut self) -> Result<(), String> {
+        if self.pending_confirm.as_ref().is_some_and(|(_, deadline)| Instant::now() >= *deadline) {
+            let (id, _) = self.pending_confirm.take().expect("expired confirmation");
+            self.send_confirmation(id, false)?;
+        }
         Ok(())
     }
 
@@ -257,6 +294,7 @@ impl<T: Transport> Client<T> {
             return Ok(());
         }
         self.stopped = true;
+        self.pending_confirm = None;
         self.audio_enabled = false;
         self.voice_sink = None;
         let released = self.release_input();
@@ -367,6 +405,7 @@ impl<T: Transport> Client<T> {
 
     /// Receive and handle at most one message.
     pub fn pump(&mut self, timeout: Duration) -> Result<Option<BrainEvent>, String> {
+        self.expire_confirmation()?;
         let text = match self.t.recv(timeout)? {
             None => return Ok(None),
             Some(Incoming::Binary(bytes)) => {
@@ -420,15 +459,21 @@ impl<T: Transport> Client<T> {
                 self.send(ev::COMMAND_RESULTS, &CommandResults { results })?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
-                self.log.push(format!("confirm {:?}: {}", approved, r.summary));
-                self.send(
-                    ev::CONFIRM_REPLY,
-                    &ConfirmReply {
-                        confirm_id: r.confirm_id.clone(),
-                        approved,
-                    },
-                )?;
+                if self.interactive_confirm
+                    && self.require_active().is_ok()
+                    && self.pending_confirm.is_none()
+                    && r.countdown_s.is_finite()
+                    && r.countdown_s > 0.0
+                    && !r.confirm_id.is_empty()
+                    && r.confirm_id.len() <= 128
+                    && r.summary.len() <= 4096
+                {
+                    let deadline = Instant::now() + Duration::from_secs_f64(r.countdown_s.min(55.0));
+                    self.pending_confirm = Some((r.confirm_id.clone(), deadline));
+                } else {
+                    let approved = !self.interactive_confirm && self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                    self.send_confirmation(r.confirm_id.clone(), approved)?;
+                }
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
@@ -493,6 +538,9 @@ impl<T: Transport> Client<T> {
         }
         if self.guard.tripped().is_some() {
             return Err("bad_command: capture scope invalidated".into());
+        }
+        if self.pending_confirm.is_some() {
+            return Err("waiting for user confirmation".into());
         }
         if self.guide_marks && self.cfg.mode == Mode::Guide {
             if c.mode.is_some_and(|mode| mode != Mode::Guide) {

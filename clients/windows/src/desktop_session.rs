@@ -117,6 +117,9 @@ impl<T: Transport> DesktopSession<T> {
         if mode == Mode::Guide {
             client.enable_guide_marks()?;
         }
+        if matches!(mode, Mode::Background | Mode::Drive) {
+            client.enable_interactive_confirm()?;
+        }
         client.set_user_monitor(monitor);
         client.start(HANDSHAKE_TIMEOUT)?;
         Ok(Self {
@@ -125,6 +128,13 @@ impl<T: Transport> DesktopSession<T> {
             last_capture: None,
             frame_available: false,
         })
+    }
+
+    pub fn answer_confirmation(&mut self, id: &str, approved: bool) -> Result<(), String> {
+        if self.state != DesktopState::Connected {
+            return Err("session is not connected".into());
+        }
+        self.client.as_mut().ok_or("no session")?.answer_confirmation(id, approved)
     }
 
     pub fn state(&self) -> DesktopState {

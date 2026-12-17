@@ -58,3 +58,6 @@ provide full upstream MCP action parity.
 ### Additional provider and interaction checks
 
 Verify Anthropic and Gemini using their respective existing Freefall/desktop/provider/VENDOR Generic Credentials. Verify Ollama with an installed image-capable local model at 127.0.0.1:11434; no cloud credential is sent. Auto voice requires approval for the current session and never repeats an earlier answer when enabled. Private actions + local MCP allows a separately approved MCP client to submit tasks through the same native Background action policy. Use `SaiVaAI-mcp.exe --print-config ABSOLUTE_SESSION_DESCRIPTOR` to produce the local client configuration. Mode and provider changes and raw MCP command injection remain disallowed.
+
+### Interactive action approvals
+In a private Background or Drive session, verify a sensitive action produces the exact action summary and explicit Approve/Reject controls. Verify rejection, expiration, Stop and Escape never approve it. Approval applies to the current request ID only, not later actions. Existing target, input and password-field protections still apply.

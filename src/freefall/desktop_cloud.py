@@ -98,8 +98,9 @@ def checked_message(msg, *, launch_only=False, private_app=None, background=Fals
             raise ValueError("unapproved accessibility target")
         return json.dumps(event)
     if (background or drive) and kind == "confirm.reply":
-        if data.get("approved") is not False:
-            raise ValueError("background confirmation approval disabled")
+        confirm_id = data.get("confirm_id")
+        if type(data.get("approved")) is not bool or not isinstance(confirm_id, str) or not 1 <= len(confirm_id) <= 128:
+            raise ValueError("invalid desktop confirmation")
         return json.dumps(event)
     if kind == "ax.elements" and private_app:
         # The shared client emits empty synthetic tables in private DryRun.

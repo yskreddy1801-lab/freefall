@@ -208,10 +208,12 @@ def test_background_accessibility_and_confirmations_are_mode_bound():
     assert check("ax.elements", {"elements": [{"title": "fixture"}]})
     assert check("ax.result", {"app": "fixture.exe", "elements": []})
     assert check("confirm.reply", {"confirm_id": "test", "approved": False})
+    assert check("confirm.reply", {"confirm_id": "test", "approved": True})
     for kind, data in [
         ("ax.result", {"app": "other.exe", "elements": []}),
         ("ax.elements", {"elements": [{}] * 1001}),
-        ("confirm.reply", {"confirm_id": "test", "approved": True}),
+        ("confirm.reply", {"confirm_id": "test", "approved": "true"}),
+        ("confirm.reply", {"confirm_id": "", "approved": True}),
         ("confirm.reply", {"confirm_id": "test"}),
         ("live.start", {}),
     ]:
