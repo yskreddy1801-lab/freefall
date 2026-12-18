@@ -215,7 +215,12 @@ mod app {
                 && !ui.live.is_busy()
                 && ui.ptt_until.is_none();
             (
-                !ui.closing && !ui.prompting && !p.is_open() && !ui.voice.is_busy() && !ui.speech.is_busy() && !ui.live.is_busy(),
+                !ui.closing
+                    && !ui.prompting
+                    && !p.is_open()
+                    && !ui.voice.is_busy()
+                    && !ui.speech.is_busy()
+                    && !ui.live.is_busy(),
                 !ui.closing && matches!(p.phase, Phase::Starting | Phase::Ready),
                 speech_ready,
                 !ui.closing
@@ -306,8 +311,18 @@ mod app {
         enable(hwnd, AUTO_VOICE, available && !UI.with_borrow(|ui| ui.live.is_busy()));
         let live_state = UI.with_borrow(|ui| {
             let busy = ui.live.is_busy();
-            let ready = ui.background && ui.vault && !ui.closing && !ui.prompting && ui.preview.phase == Phase::Ready && !ui.preview.busy;
-            (ready && !busy && !ui.voice.is_busy() && !ui.speech.is_busy() && ui.ptt_until.is_none(), busy, ready && busy && ui.live.spoken_request().is_some(), format!("{}\r\n{}", ui.live.status, ui.live.transcript))
+            let ready = ui.background
+                && ui.vault
+                && !ui.closing
+                && !ui.prompting
+                && ui.preview.phase == Phase::Ready
+                && !ui.preview.busy;
+            (
+                ready && !busy && !ui.voice.is_busy() && !ui.speech.is_busy() && ui.ptt_until.is_none(),
+                busy,
+                ready && busy && ui.live.spoken_request().is_some(),
+                format!("{}\r\n{}", ui.live.status, ui.live.transcript),
+            )
         });
         enable(hwnd, LIVE_MODEL, live_state.0);
         enable(hwnd, LIVE_START, live_state.0);
@@ -316,7 +331,10 @@ mod app {
         set_text(hwnd, LIVE_TEXT, &live_state.3);
         let marks = UI.with_borrow(|ui| ui.preview.guide_marks());
         let anchor = marks.last().and_then(|mark| mark.anchor());
-        if HUD.with_borrow_mut(|hud_window| hud_window.update_at(hud, anchor)).is_err() {
+        if HUD
+            .with_borrow_mut(|hud_window| hud_window.update_at(hud, anchor))
+            .is_err()
+        {
             UI.with_borrow_mut(|ui| ui.hud = false);
         }
         enable(hwnd, CLEAR_GUIDE, !marks.is_empty());
@@ -499,8 +517,17 @@ mod app {
         let model = read_field(hwnd, LIVE_MODEL, 256)?;
         let provider = PreparedProvider::from_live_windows_vault(model.trim())?;
         let python = UI.with_borrow_mut(|ui| {
-            if !ui.background || !ui.vault || ui.closing || ui.prompting || ui.preview.phase != Phase::Ready
-                || ui.preview.busy || ui.live.is_busy() || ui.voice.is_busy() || ui.speech.is_busy() || ui.ptt_until.is_some() {
+            if !ui.background
+                || !ui.vault
+                || ui.closing
+                || ui.prompting
+                || ui.preview.phase != Phase::Ready
+                || ui.preview.busy
+                || ui.live.is_busy()
+                || ui.voice.is_busy()
+                || ui.speech.is_busy()
+                || ui.ptt_until.is_some()
+            {
                 return Err("Live voice requires an idle approved Background session".to_owned());
             }
             let path = ui.offline_python.clone().ok_or("trusted Python executable required")?;
@@ -508,17 +535,31 @@ mod app {
             Ok(path)
         })?;
         render(hwnd);
-        let disclosure = format!("{}\r\nLive voice is audio-only here. Its final user transcript can be staged in the task box for review. No automatic computer action is executed. Stop Live or Stop session revokes microphone access.", provider.live_disclosure()?);
+        let disclosure = format!(
+            "{}\r\nLive voice is audio-only here. Its final user transcript can be staged in the task box for review. No automatic computer action is executed. Stop Live or Stop session revokes microphone access.",
+            provider.live_disclosure()?
+        );
         let wide: Vec<u16> = disclosure.encode_utf16().chain(Some(0)).collect();
         // SAFETY: owned default-No approval; no device opens on denial.
         let approved = unsafe {
-            MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("SaiVa AI Live task voice consent"), MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES
+            MessageBoxW(
+                Some(hwnd),
+                PCWSTR(wide.as_ptr()),
+                w!("SaiVa AI Live task voice consent"),
+                MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
+            ) == IDYES
         };
         UI.with_borrow_mut(|ui| {
             ui.prompting = false;
             if approved && !ui.closing && ui.preview.phase == Phase::Ready && !ui.preview.busy {
                 ui.auto_voice.set(false, ui.preview.reply_revision);
-                ui.live.start_cloud(python, provider, AudioConsent::Approved, AudioConsent::Approved, CaptureDecision::Denied)?;
+                ui.live.start_cloud(
+                    python,
+                    provider,
+                    AudioConsent::Approved,
+                    AudioConsent::Approved,
+                    CaptureDecision::Denied,
+                )?;
             }
             Ok(())
         })
@@ -529,7 +570,11 @@ mod app {
             if ui.closing || ui.prompting || ui.preview.phase != Phase::Ready || ui.preview.busy {
                 return Err("Background task unavailable".to_owned());
             }
-            let text = ui.live.spoken_request().ok_or("No final spoken request yet")?.to_owned();
+            let text = ui
+                .live
+                .spoken_request()
+                .ok_or("No final spoken request yet")?
+                .to_owned();
             ui.live.stop();
             ui.preview.status = "Spoken request staged. Review it and press Send after Live closes.".into();
             Ok(text)
@@ -845,7 +890,10 @@ mod app {
             SPEAK => speak_response(hwnd),
             AUTO_VOICE => toggle_auto_voice(hwnd),
             LIVE_START => start_live_task_voice(hwnd),
-            LIVE_STOP => { UI.with_borrow_mut(|ui| ui.live.stop()); Ok(()) }
+            LIVE_STOP => {
+                UI.with_borrow_mut(|ui| ui.live.stop());
+                Ok(())
+            }
             LIVE_STAGE => stage_live_task(hwnd),
             CONFIRM_YES | CONFIRM_NO => UI.with_borrow_mut(|ui| ui.preview.answer_confirmation(id == CONFIRM_YES)),
             RECORD_SPEECH => speech_command(hwnd, false),
@@ -866,7 +914,12 @@ mod app {
             }
             SEND => request(hwnd).and_then(|text| {
                 UI.with_borrow_mut(|ui| {
-                    if ui.closing || ui.prompting || ui.ptt_until.is_some() || ui.voice.is_busy() || ui.speech.is_busy() || ui.live.is_busy()
+                    if ui.closing
+                        || ui.prompting
+                        || ui.ptt_until.is_some()
+                        || ui.voice.is_busy()
+                        || ui.speech.is_busy()
+                        || ui.live.is_busy()
                     {
                         return Err("request unavailable during consent or narration".into());
                     }
@@ -967,7 +1020,11 @@ mod app {
                     ui.speech.stop();
                     ui.live.stop();
                     ui.preview.stop();
-                    !ui.prompting && !ui.preview.is_open() && !ui.voice.is_busy() && !ui.speech.is_busy() && !ui.live.is_busy()
+                    !ui.prompting
+                        && !ui.preview.is_open()
+                        && !ui.voice.is_busy()
+                        && !ui.speech.is_busy()
+                        && !ui.live.is_busy()
                 });
                 if close {
                     // SAFETY: no active worker remains.
@@ -1310,12 +1367,54 @@ mod app {
                 [236, 632, 200, 34],
             )?;
             if background && vault {
-                child(hwnd, w!("STATIC"), w!("Live voice model (OpenAI Realtime)"), 0, 205, [24, 674, 646, 20])?;
-                child(hwnd, w!("EDIT"), w!("openai-realtime:gpt-realtime"), (WS_BORDER | WS_TABSTOP).0, LIVE_MODEL, [24, 700, 646, 26])?;
-                child(hwnd, w!("BUTTON"), w!("Start Live voice"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32, LIVE_START, [24, 732, 190, 32])?;
-                child(hwnd, w!("BUTTON"), w!("Stop Live"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32, LIVE_STOP, [226, 732, 190, 32])?;
-                child(hwnd, w!("BUTTON"), w!("Use spoken request"), WS_TABSTOP.0 | BS_PUSHBUTTON as u32, LIVE_STAGE, [428, 732, 242, 32])?;
-                child(hwnd, w!("EDIT"), w!(""), (WS_BORDER | WS_VSCROLL).0 | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32, LIVE_TEXT, [24, 772, 646, 80])?;
+                child(
+                    hwnd,
+                    w!("STATIC"),
+                    w!("Live voice model (OpenAI Realtime)"),
+                    0,
+                    205,
+                    [24, 674, 646, 20],
+                )?;
+                child(
+                    hwnd,
+                    w!("EDIT"),
+                    w!("openai-realtime:gpt-realtime"),
+                    (WS_BORDER | WS_TABSTOP).0,
+                    LIVE_MODEL,
+                    [24, 700, 646, 26],
+                )?;
+                child(
+                    hwnd,
+                    w!("BUTTON"),
+                    w!("Start Live voice"),
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                    LIVE_START,
+                    [24, 732, 190, 32],
+                )?;
+                child(
+                    hwnd,
+                    w!("BUTTON"),
+                    w!("Stop Live"),
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                    LIVE_STOP,
+                    [226, 732, 190, 32],
+                )?;
+                child(
+                    hwnd,
+                    w!("BUTTON"),
+                    w!("Use spoken request"),
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                    LIVE_STAGE,
+                    [428, 732, 242, 32],
+                )?;
+                child(
+                    hwnd,
+                    w!("EDIT"),
+                    w!(""),
+                    (WS_BORDER | WS_VSCROLL).0 | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32,
+                    LIVE_TEXT,
+                    [24, 772, 646, 80],
+                )?;
             }
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 150, None) == 0 {

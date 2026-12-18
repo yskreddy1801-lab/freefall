@@ -3,10 +3,9 @@ use windows::Win32::Foundation::{COLORREF, HWND};
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, HGDIOBJ, SetWindowRgn};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GetSystemMetrics, LWA_ALPHA, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
-    SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowTextW, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
-    WINDOW_STYLE, WS_BORDER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_POPUP,
+    SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
+    SetWindowPos, SetWindowTextW, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WINDOW_STYLE, WS_BORDER, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -66,13 +65,27 @@ impl CompanionHud {
         // Only move our own click-through HUD; never move the OS cursor.
         let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
         let home = [(width - 265).max(0), 20];
-        let destination = anchor.map_or(home, |[x, y]| [
-            x.saturating_add(16).clamp(0, (width - 250).max(0)),
-            y.saturating_add(20).clamp(0, (height - 42).max(0)),
-        ]);
+        let destination = anchor.map_or(home, |[x, y]| {
+            [
+                x.saturating_add(16).clamp(0, (width - 250).max(0)),
+                y.saturating_add(20).clamp(0, (height - 42).max(0)),
+            ]
+        });
         let position = approach(self.position.unwrap_or(home), destination);
         if self.position != Some(position) {
-            if unsafe { SetWindowPos(hwnd, None, position[0], position[1], 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_NOZORDER) }.is_err() {
+            if unsafe {
+                SetWindowPos(
+                    hwnd,
+                    None,
+                    position[0],
+                    position[1],
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_NOZORDER,
+                )
+            }
+            .is_err()
+            {
                 self.clear();
                 return Err("companion movement unavailable".into());
             }

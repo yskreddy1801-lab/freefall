@@ -33,7 +33,18 @@ pub fn mark(line: &str, mapping: Option<Mapping>) -> Result<Option<Mark>, String
     let verb = words.next().unwrap_or_default();
     if !matches!(
         verb,
-        "highlight" | "box" | "circle" | "ellipse" | "arrow" | "line" | "clear" | "label" | "card" | "text" | "step" | "point"
+        "highlight"
+            | "box"
+            | "circle"
+            | "ellipse"
+            | "arrow"
+            | "line"
+            | "clear"
+            | "label"
+            | "card"
+            | "text"
+            | "step"
+            | "point"
     ) {
         return Ok(None);
     }
@@ -109,7 +120,11 @@ pub fn mark(line: &str, mapping: Option<Mapping>) -> Result<Option<Mark>, String
         if points[0..2] == points[2..4] {
             return Err("guide arrow has no length".into());
         }
-        return Ok(Some(if verb == "arrow" { Mark::Arrow(points) } else { Mark::Line(points) }));
+        return Ok(Some(if verb == "arrow" {
+            Mark::Arrow(points)
+        } else {
+            Mark::Line(points)
+        }));
     }
     Ok(Some(Mark::Rect(rect)))
 }

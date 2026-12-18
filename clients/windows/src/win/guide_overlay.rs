@@ -114,7 +114,10 @@ impl GuideOverlay {
         if !(1..=340).contains(&w) || !(1..=100).contains(&h) || text.chars().count() > 300 {
             return Err("invalid Guide label".into());
         }
-        let caption: Vec<u16> = format!("SaiVa AI Guide\r\n{text}").encode_utf16().chain(Some(0)).collect();
+        let caption: Vec<u16> = format!("SaiVa AI Guide\r\n{text}")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
         // SAFETY: owned static text, no links or callbacks, no activation.
         let hwnd = unsafe {
             CreateWindowExW(

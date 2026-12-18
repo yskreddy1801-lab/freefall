@@ -29,13 +29,27 @@ fn operation(params: &Value) -> Result<Value, &'static str> {
         Some("saiva_resume") if args.is_empty() => Ok(json!({"op":"resume"})),
         Some("saiva_list_elements") if args.is_empty() => Ok(json!({"op":"list_elements"})),
         Some("saiva_element_action") => {
-            let table = args.get("table").and_then(Value::as_str).filter(|t| !t.is_empty() && t.chars().count() <= 64 && !t.chars().any(char::is_control)).ok_or("invalid table")?;
-            let n = args.get("n").and_then(Value::as_u64).filter(|n| (1..=999999).contains(n)).ok_or("invalid element id")?;
+            let table = args
+                .get("table")
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty() && t.chars().count() <= 64 && !t.chars().any(char::is_control))
+                .ok_or("invalid table")?;
+            let n = args
+                .get("n")
+                .and_then(Value::as_u64)
+                .filter(|n| (1..=999999).contains(n))
+                .ok_or("invalid element id")?;
             let action = args.get("action").and_then(Value::as_str).ok_or("invalid action")?;
             match action {
-                "press" | "focus" if args.len() == 3 => Ok(json!({"op":"element_action","table":table,"n":n,"action":action})),
+                "press" | "focus" if args.len() == 3 => {
+                    Ok(json!({"op":"element_action","table":table,"n":n,"action":action}))
+                }
                 "type" if args.len() == 4 => {
-                    let value = args.get("text").and_then(Value::as_str).filter(|t| !t.is_empty() && t.chars().count() <= 2000 && !t.chars().any(char::is_control)).ok_or("invalid typed text")?;
+                    let value = args
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .filter(|t| !t.is_empty() && t.chars().count() <= 2000 && !t.chars().any(char::is_control))
+                        .ok_or("invalid typed text")?;
                     Ok(json!({"op":"element_action","table":table,"n":n,"action":action,"text":value}))
                 }
                 _ => Err("invalid action arguments"),
@@ -123,7 +137,11 @@ fn forward(path: &std::path::Path, mut request: Value) -> Result<Value, String> 
     let timeout = Duration::from_secs(10);
     let mut stream = TcpStream::connect_timeout(&address, timeout).map_err(|_| "session unavailable")?;
     freefall_windows::owned_brain::owns_connection(&stream, pid)?;
-    let read_timeout = if request["op"] == "element_action" { Duration::from_secs(110) } else { timeout };
+    let read_timeout = if request["op"] == "element_action" {
+        Duration::from_secs(110)
+    } else {
+        timeout
+    };
     stream
         .set_read_timeout(Some(read_timeout))
         .map_err(|_| "session unavailable")?;
@@ -203,7 +221,10 @@ mod tests {
     #[test]
     fn typed_actions_require_exact_arguments() {
         let valid = json!({"name":"saiva_element_action","arguments":{"table":"t1","n":3,"action":"press"}});
-        assert_eq!(operation(&valid).unwrap(), json!({"op":"element_action","table":"t1","n":3,"action":"press"}));
+        assert_eq!(
+            operation(&valid).unwrap(),
+            json!({"op":"element_action","table":"t1","n":3,"action":"press"})
+        );
         for invalid in [
             json!({"name":"saiva_element_action","arguments":{"table":"t1","n":3,"action":"click"}}),
             json!({"name":"saiva_element_action","arguments":{"table":"t1","n":3,"action":"press","text":"extra"}}),
