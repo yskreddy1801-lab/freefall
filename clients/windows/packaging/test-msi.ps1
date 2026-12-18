@@ -6,9 +6,10 @@ Set-StrictMode -Version Latest
 $Msi = (Resolve-Path -LiteralPath $Msi).Path
 $Root = Join-Path $env:ProgramFiles "SaiVa AI"
 $Shortcut = Join-Path ([Environment]::GetFolderPath("CommonPrograms")) "SaiVa AI\SaiVa AI.lnk"
+$SpeechShortcut = Join-Path ([Environment]::GetFolderPath("CommonPrograms")) "SaiVa AI\SaiVa AI Speech Setup.lnk"
 $LogDirectory = Join-Path ([IO.Path]::GetTempPath()) ("freefall-msi-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $LogDirectory | Out-Null
-if ((Test-Path -LiteralPath $Root) -or (Test-Path -LiteralPath $Shortcut)) {
+if ((Test-Path -LiteralPath $Root) -or (Test-Path -LiteralPath $Shortcut) -or (Test-Path -LiteralPath $SpeechShortcut)) {
   throw "The smoke test requires a clean machine without SaiVa AI installed"
 }
 $InstallAttempted = $false
@@ -27,6 +28,10 @@ try {
   & $Python -I -B -c "import freefall, freefall.desktop_cloud, freefall.desktop_live_cloud, sys; assert sys.version_info[:2] == (3, 12)"
   if ($LASTEXITCODE -ne 0) { throw "Installed Python brain failed import" }
   if (-not (Test-Path -LiteralPath $Shortcut -PathType Leaf)) { throw "Start menu shortcut missing" }
+  & $Python -I -B -c "from freefall.audio import local_speech; import onnx_asr, onnxruntime, numpy; assert local_speech.python_supported() and local_speech.runtime_available()"
+  if ($LASTEXITCODE -ne 0) { throw "Installed local speech runtime failed import" }
+  if (-not (Test-Path -LiteralPath $SpeechShortcut -PathType Leaf)) { throw "Speech setup shortcut missing" }
+  if (-not (Test-Path -LiteralPath (Join-Path $Root "Setup-SaiVaAI-Speech.cmd") -PathType Leaf)) { throw "Speech setup script missing" }
   & (Join-Path $PSScriptRoot "test-preview-launcher.ps1") -PreviewDirectory $Root -Python $Python
   $Launcher = Start-Process -FilePath (Join-Path $Root "bin\SaiVaAI.exe") -PassThru
   $Deadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -47,7 +52,7 @@ try {
   }
   if ($InstallAttempted) {
     Invoke-Msi "/x" (Join-Path $LogDirectory "uninstall.log")
-    if ((Test-Path -LiteralPath (Join-Path $Root "bin\SaiVaAI.exe")) -or (Test-Path -LiteralPath $Shortcut)) {
+    if ((Test-Path -LiteralPath (Join-Path $Root "bin\SaiVaAI.exe")) -or (Test-Path -LiteralPath $Shortcut) -or (Test-Path -LiteralPath $SpeechShortcut)) {
       throw "Installed executable or shortcut remained after uninstall"
     }
     Write-Host "MSI uninstall verified."

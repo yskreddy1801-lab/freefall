@@ -269,8 +269,12 @@ impl Preview {
             _ => {
                 self.pcm = None;
                 self.transcript.clear();
+                self.status = if self.phase == Phase::Transcribing {
+                    "Transcription failed. Check SaiVa AI Speech Setup and the local Whisper model. Recording discarded."
+                } else {
+                    "Audio unavailable or failed. No recording retained."
+                };
                 self.phase = Phase::Faulted;
-                self.status = "Audio unavailable or failed. No recording retained.";
             }
         }
     }
@@ -363,6 +367,18 @@ mod tests {
         assert!(p.take_transcript().is_none());
         assert!(!p.has_recording());
         assert_eq!(p.phase, Phase::Idle);
+    }
+
+    #[test]
+    fn transcription_failure_reports_setup_and_discards_audio() {
+        let mut p = Preview::default();
+        p.launch(Phase::Transcribing, |_| Err("fixture failure".into()))
+            .unwrap();
+        finish(&mut p);
+        assert_eq!(p.phase, Phase::Faulted);
+        assert!(p.status.contains("Speech Setup"));
+        assert!(!p.has_recording());
+        assert!(p.take_transcript().is_none());
     }
 
     #[test]

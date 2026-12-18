@@ -20,7 +20,7 @@ param(
   # Pinned upstream GitHub release asset and its published SHA-256 digest.
   [string] $PythonUrl = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only.tar.gz",
   [ValidatePattern('^[0-9a-fA-F]{64}$')] [string] $PythonSha256 = "b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81",
-  [string] $Version = "0.2.1",
+  [string] $Version = "0.2.2",
   [string] $WixVersion = "5.0.2"
 )
 
@@ -69,7 +69,7 @@ if (-not (Test-Path $Python)) { throw "the archive has no python\python.exe (use
 
 Write-Host "3/4 brain and its pinned dependencies (wheels only)"
 $PyDir = Join-Path $Stage "brain\python"
-& $Python -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile --no-warn-script-location --only-binary=:all: $Root
+& $Python -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile --no-warn-script-location --only-binary=:all: "${Root}[local-stt]"
 if ($LASTEXITCODE -ne 0) { throw "pip install of the brain failed" }
 # Strip this machine's paths, as the macOS DMG build does:
 # - direct_url.json records the checkout this was installed from (file:///...);
@@ -88,7 +88,10 @@ Get-ChildItem -Path $PyDir -Recurse -Directory -Filter "__pycache__" | Remove-It
 if ($LASTEXITCODE -ne 0) { throw "compileall failed" }
 & $Python -I -B -c "import freefall, sys; print('brain', freefall.__name__, sys.version)"
 if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
+& $Python -I -B -c "from freefall.audio import local_speech; import onnx_asr, onnxruntime, numpy; assert local_speech.python_supported() and local_speech.runtime_available()"
+if ($LASTEXITCODE -ne 0) { throw "the bundled local speech runtime does not import" }
 Copy-Item (Join-Path $Here "freefall-brain.cmd") $Stage
+Copy-Item (Join-Path $Here "Setup-SaiVaAI-Speech.cmd") $Stage
 Copy-Item (Join-Path $Root "LICENSE") (Join-Path $Stage "LICENSE.txt")
 
 # Nothing in the package may name the checkout or the stage folder: fail the

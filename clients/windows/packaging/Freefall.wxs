@@ -27,6 +27,7 @@
 
     <Component Id="ApplicationShortcut" Directory="FreefallProgramMenu" Guid="49B193C8-906F-47EC-B722-77C37A46C4E8">
       <Shortcut Id="FreefallStartMenu" Name="SaiVa AI" Target="[INSTALLFOLDER]bin\SaiVaAI.exe" WorkingDirectory="INSTALLFOLDER" />
+      <Shortcut Id="SaiVaAISpeechSetup" Name="SaiVa AI Speech Setup" Target="[INSTALLFOLDER]Setup-SaiVaAI-Speech.cmd" WorkingDirectory="INSTALLFOLDER" />
       <RemoveFolder Id="FreefallProgramMenu" On="uninstall" />
       <RegistryValue Root="HKLM" Key="Software\SaiVaAI" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
     </Component>

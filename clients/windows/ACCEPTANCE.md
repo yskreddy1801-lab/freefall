@@ -84,3 +84,6 @@ Ask Guide to draw a freehand path with `stroke`, `pen` or `marker`. Verify marke
 
 ### Named Guide drawings
 Use `@target` to name a supported mark; redraw with the same ID and verify only the replacement remains. Use `@target keep` to retain a mark; verify unnamed drawings expire while retained marks survive, `erase @target` removes only that mark, and Clear/Stop/Close removes all retained marks. Only eight marks may occupy the scene; retained marks are never displaced by transient ones. Anonymous keep, invalid IDs and region erase are refused.
+
+### Local speech setup on Windows
+Use the installed **SaiVa AI Speech Setup** shortcut as the same non-elevated user who runs SaiVa AI. Deny the download and verify no model is installed; then approve it on a network-connected test machine, wait for the hash-verified Whisper small model, record a short phrase and transcribe locally. The MSI CI imports the bundled ONNX runtime but intentionally does not download model weights or record audio. Verify missing model failures show the Speech Setup hint and discard audio.
