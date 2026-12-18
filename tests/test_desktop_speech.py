@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import os
 import struct
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -93,7 +95,6 @@ def test_invalid_audio_gets_distinct_error():
 
 def test_one_shot_server_does_not_heartbeat_during_inference(monkeypatch):
     from contextlib import asynccontextmanager
-    from io import BytesIO
 
     captured = {}
 
@@ -103,7 +104,8 @@ def test_one_shot_server_does_not_heartbeat_during_inference(monkeypatch):
         yield
 
     monkeypatch.setattr(desktop_speech, "serve", fake_serve)
-    monkeypatch.setattr(desktop_speech.sys, "stdin", SimpleNamespace(buffer=BytesIO()))
+    monkeypatch.setattr(desktop_speech.sys, "stdin", SimpleNamespace(fileno=lambda: 0))
+    monkeypatch.setattr(desktop_speech, "wait_for_parent", lambda fd: None)
     asyncio.run(desktop_speech.run(12345, "a" * 64, False))
     assert captured["ping_interval"] is None
     assert captured["max_size"] == 48013
@@ -147,3 +149,58 @@ def test_model_load_timeout_is_classified(monkeypatch):
     monkeypatch.setattr(desktop_speech, "LocalTranscription", SlowModel)
     with pytest.raises(SpeechStageError, match="model_load_timeout"):
         asyncio.run(transcribe(bytes(48000)))
+
+
+def test_parent_lifetime_read_waits_for_eof():
+    read_fd, write_fd = os.pipe()
+    done = threading.Event()
+
+    def watch():
+        desktop_speech.wait_for_parent(read_fd)
+        done.set()
+
+    worker = threading.Thread(target=watch, daemon=True)
+    worker.start()
+    try:
+        assert not done.wait(0.05)
+        os.write(write_fd, b"unexpected data")
+        assert not done.wait(0.05)
+    finally:
+        os.close(write_fd)
+        worker.join(2)
+        os.close(read_fd)
+    assert done.is_set()
+
+
+def test_model_load_diagnostics_are_symbolic_and_bounded(monkeypatch):
+    def fake_frames():
+        frame = SimpleNamespace(
+            f_globals={"__name__": "onnxruntime.capi"},
+            f_code=SimpleNamespace(co_name="initialize"),
+            f_lineno=123,
+            f_back=SimpleNamespace(
+                f_globals={"__name__": "private.module"},
+                f_code=SimpleNamespace(co_name="secret"),
+                f_lineno=456,
+                f_back=None,
+            ),
+        )
+        return {1: frame}
+
+    monkeypatch.setattr(desktop_speech.sys, "_current_frames", fake_frames)
+    assert desktop_speech.model_load_diagnostics() == ("onnxruntime.capi:initialize:123",)
+
+
+def test_model_load_timeout_preserves_symbolic_diagnostics(monkeypatch):
+    async def fail(*args, **kwargs):
+        raise SpeechStageError("model_load_timeout", ("onnxruntime.capi:initialize:123",))
+
+    monkeypatch.setattr(desktop_speech, "transcribe", fail)
+    socket = SpeechSocket([BEGIN, packet(1), END])
+    asyncio.run(SpeechHub("a" * 64).websocket(socket))
+    assert socket.sent == [
+        {
+            "type": "speech.error",
+            "data": {"code": "model_load_timeout", "diagnostics": ["onnxruntime.capi:initialize:123"]},
+        }
+    ]

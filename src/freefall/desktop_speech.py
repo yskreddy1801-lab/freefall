@@ -11,6 +11,7 @@ import json
 import logging
 import math
 import os
+import re
 import struct
 import sys
 
@@ -38,6 +39,59 @@ class ModelVerificationError(ValueError):
 
 class SpeechStageError(RuntimeError):
     """A fixed, safe stage code; the client must still enforce its deadline."""
+
+    def __init__(self, code, diagnostics=()):
+        super().__init__(code)
+        self.diagnostics = diagnostics
+
+
+def model_load_diagnostics():
+    """Bounded symbolic stacks; no filenames, arguments, locals or exception text."""
+    modules = (
+        "freefall.audio.local_speech",
+        "onnx_asr",
+        "onnxruntime",
+        "numpy",
+        "sympy",
+        "platform",
+        "subprocess",
+        "importlib",
+        "_frozen_importlib",
+        "_frozen_importlib_external",
+        "ctypes",
+        "coloredlogs",
+        "humanfriendly",
+        "colorama",
+        "pyreadline3",
+        "threading",
+    )
+    result = []
+    for frame in sys._current_frames().values():
+        depth = 0
+        while frame is not None and depth < 64 and len(result) < 32:
+            module = frame.f_globals.get("__name__", "")
+            function = frame.f_code.co_name
+            if (
+                isinstance(module, str)
+                and any(module == name or module.startswith(name + ".") for name in modules)
+                and re.fullmatch(r"[a-zA-Z0-9_.<>]{1,120}", module)
+                and re.fullmatch(r"[a-zA-Z0-9_.<>]{1,80}", function)
+            ):
+                result.append(f"{module}:{function}:{frame.f_lineno}")
+            frame = frame.f_back
+            depth += 1
+    return tuple(result)
+
+
+def wait_for_parent(fd):
+    # Never hold Python's buffered stdin lock while waiting for the lifetime
+    # pipe. Native library imports may inspect or wrap the standard streams.
+    # The parent writes no data; EOF (or a broken pipe) means it has gone away.
+    try:
+        while os.read(fd, 4096):
+            pass
+    except BrokenPipeError:
+        return
 
 
 class Utterance:
@@ -105,7 +159,7 @@ async def transcribe(pcm, *, fixture=False):
     try:
         await asyncio.wait_for(model.warm(), LOAD_TIMEOUT)
     except TimeoutError as exc:
-        raise SpeechStageError("model_load_timeout") from exc
+        raise SpeechStageError("model_load_timeout", model_load_diagnostics()) from exc
     except Exception as exc:
         raise SpeechStageError("model_load_failed") from exc
     try:
@@ -147,17 +201,21 @@ class SpeechHub(Hub):
             code = str(exc)
             if code not in {"model_verify_timeout", "model_load_timeout", "model_load_failed", "inference_timeout"}:
                 code = "inference_failed"
-            await self.failure(ws, code)
+            await self.failure(ws, code, exc.diagnostics if code == "model_load_timeout" else ())
         except Exception:
             await self.failure(ws, "audio_invalid" if stage == "audio" else "inference_failed")
         finally:
             utterance.pcm.clear()
 
     @staticmethod
-    async def failure(ws, code):
-        # Fixed codes only. Never forward exception messages, paths or audio.
+    async def failure(ws, code, diagnostics=()):
+        # Never forward exception messages, paths or audio. On a model-load
+        # timeout include only bounded symbolic runtime stacks for diagnosis.
+        data = {"code": code}
+        if diagnostics:
+            data["diagnostics"] = diagnostics
         try:
-            await ws.send(json.dumps({"type": "speech.error", "data": {"code": code}}))
+            await ws.send(json.dumps({"type": "speech.error", "data": data}))
             await ws.close(1008, "local speech request failed")
         except ConnectionClosed:
             pass
@@ -182,7 +240,7 @@ async def run(port, token, fixture):
         logger=logger,
         process_request=hub.authorize_handshake,
     ):
-        await asyncio.to_thread(sys.stdin.buffer.read)
+        await asyncio.to_thread(wait_for_parent, sys.stdin.fileno())
 
 
 def main():
