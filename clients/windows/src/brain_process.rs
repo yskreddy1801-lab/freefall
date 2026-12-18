@@ -146,6 +146,22 @@ impl BrainProcess {
                 command.env(name, value);
             }
         }
+        // Native numerical runtimes may resolve dependent DLLs through PATH.
+        // Supply only installation and Windows system directories, never
+        // inherit the caller's arbitrary PATH or provider credentials.
+        if module == "freefall.desktop_speech" {
+            let python_dir = python.parent().expect("absolute executable has a parent");
+            let mut paths = vec![python_dir.to_path_buf(), python_dir.join("DLLs")];
+            if let Some(root) = std::env::var_os("SystemRoot") {
+                let root = std::path::PathBuf::from(root);
+                if root.is_absolute() {
+                    paths.push(root.join("System32"));
+                    paths.push(root);
+                }
+            }
+            let path = std::env::join_paths(paths).map_err(io::Error::other)?;
+            command.env("PATH", path);
+        }
         Ok(Self {
             child: command.spawn()?,
         })
