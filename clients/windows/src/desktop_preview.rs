@@ -28,7 +28,7 @@ pub struct Preview {
     cloud_capture: bool,
     cloud_private: bool,
     guide: bool,
-    guide_marks: Vec<(freefall_client_core::guide::Mark, Instant)>,
+    guide_marks: Vec<(freefall_client_core::guide::Mark, Option<Instant>)>,
     pub phase: Phase,
     pub busy: bool,
     pub status: String,
@@ -332,21 +332,40 @@ impl Preview {
         let now = Instant::now();
         self.guide_marks
             .iter()
-            .filter(|(_, expires)| now < *expires)
+            .filter(|(_, expires)| expires.is_none_or(|expires| now < expires))
             .map(|(mark, _)| mark.clone())
             .collect()
     }
 
     fn push_guide_mark(
-        marks: &mut Vec<(freefall_client_core::guide::Mark, Instant)>,
+        marks: &mut Vec<(freefall_client_core::guide::Mark, Option<Instant>)>,
         mark: freefall_client_core::guide::Mark,
         now: Instant,
     ) {
-        marks.retain(|(old, expires)| *expires > now && old != &mark);
-        if marks.len() >= 8 {
-            marks.remove(0);
+        use freefall_client_core::guide::Mark;
+        marks.retain(|(_, expires)| expires.is_none_or(|expires| expires > now));
+        if let Mark::Erase(id) = &mark {
+            marks.retain(|(old, _)| !matches!(old, Mark::Named { id: old_id, .. } if old_id == id));
+            return;
         }
-        marks.push((mark, now + Duration::from_secs(5)));
+        marks.retain(|(old, _)| match (&mark, old) {
+            (Mark::Named { id, .. }, Mark::Named { id: old_id, .. }) => id != old_id,
+            _ => old != &mark,
+        });
+        if marks.len() >= 8 {
+            // Never displace an explicitly retained drawing to show a
+            // transient path. If all slots are retained, refuse the new one.
+            let Some(index) = marks.iter().position(|(_, expires)| expires.is_some()) else {
+                return;
+            };
+            marks.remove(index);
+        }
+        let expires = if matches!(&mark, Mark::Named { keep: true, .. }) {
+            None
+        } else {
+            Some(now + Duration::from_secs(5))
+        };
+        marks.push((mark, expires));
     }
 
     pub fn clear_guide(&mut self) {
@@ -629,6 +648,35 @@ mod tests {
 mod guide_mark_tests {
     use super::*;
     use freefall_client_core::guide::Mark;
+
+    #[test]
+    fn named_guide_marks_replace_erase_and_respect_retained_slots() {
+        let mut preview = Preview {
+            phase: Phase::Ready,
+            guide: true,
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let named = |id: String, x, keep| Mark::Named {
+            id,
+            mark: Box::new(Mark::Rect([x, 0, 10, 10])),
+            keep,
+        };
+        for x in 0..8 {
+            Preview::push_guide_mark(&mut preview.guide_marks, named(x.to_string(), x, true), now);
+        }
+        Preview::push_guide_mark(&mut preview.guide_marks, Mark::Rect([99, 0, 10, 10]), now);
+        assert_eq!(preview.guide_marks.len(), 8);
+        let later = now + Duration::from_secs(6);
+        let replacement = named("0".into(), 50, true);
+        Preview::push_guide_mark(&mut preview.guide_marks, replacement.clone(), later);
+        assert_eq!(preview.guide_marks.len(), 8);
+        assert_eq!(preview.guide_marks.last().unwrap().0, replacement);
+        Preview::push_guide_mark(&mut preview.guide_marks, Mark::Erase("0".into()), later);
+        assert_eq!(preview.guide_marks.len(), 7);
+        preview.clear_guide();
+        assert!(preview.guide_marks.is_empty());
+    }
 
     #[test]
     fn guide_marks_are_bounded_deduplicated_and_cleared() {

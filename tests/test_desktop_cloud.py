@@ -460,6 +460,9 @@ def test_windows_guide_ink_accepts_only_plain_paths():
         cmd = Command(verb, args, verb)
         assert brain._draw_refusal(cmd) is None
         assert brain._draw_refusal(Command(verb, args | {"keep": True}, verb)) is not None
+        assert brain._draw_refusal(Command(verb, args | {"id": "ink", "keep": True}, verb)) is None
         assert brain._draw_refusal(Command(verb, args | {"color": "red"}, verb)) is not None
+    assert brain._draw_refusal(Command("erase", {"id": "ink"}, "erase @ink")) is None
+    assert brain._draw_refusal(Command("erase", {"x": 0, "y": 0, "w": 10, "h": 10}, "erase")) is not None
     brain.cfg.windows_draw = False
     assert brain._draw_refusal(Command("stroke", shapes[0][1], "stroke")) is not None

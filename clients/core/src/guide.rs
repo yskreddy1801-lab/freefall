@@ -13,13 +13,16 @@ pub enum Mark {
     Line([i32; 4]),
     Stroke { points: Vec<[i32; 2]>, wide: bool },
     Label { rect: [i32; 4], text: String },
+    Named { id: String, mark: Box<Mark>, keep: bool },
+    Erase(String),
 }
 
 impl Mark {
     /// A visual destination for the companion, never an input coordinate.
     pub fn anchor(&self) -> Option<[i32; 2]> {
         match self {
-            Self::Clear => None,
+            Self::Clear | Self::Erase(_) => None,
+            Self::Named { mark, .. } => mark.anchor(),
             Self::Rect([x, y, w, h]) | Self::Ellipse([x, y, w, h]) => {
                 Some([x.saturating_add(w / 2), y.saturating_add(h / 2)])
             }
@@ -30,7 +33,53 @@ impl Mark {
     }
 }
 
+fn valid_id(id: &str) -> bool {
+    (1..=24).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+
 pub fn mark(line: &str, mapping: Option<Mapping>) -> Result<Option<Mark>, String> {
+    let mut words = line.split_whitespace();
+    if words.next() == Some("erase") {
+        return match (words.next(), words.next()) {
+            (Some(id), None) if id.strip_prefix('@').is_some_and(valid_id) => {
+                Ok(Some(Mark::Erase(id[1..].to_owned())))
+            }
+            _ => Err("invalid Guide erase id".into()),
+        };
+    }
+    // The planner emits canonical options after geometry and quoted text.
+    // Strip only complete trailing tokens, not words inside a JSON string.
+    let mut base = line.trim();
+    let mut keep = false;
+    if let Some((rest, "keep")) = base.rsplit_once(char::is_whitespace) {
+        keep = true;
+        base = rest.trim_end();
+    }
+    let mut id = None;
+    if let Some((rest, name)) = base
+        .rsplit_once(char::is_whitespace)
+        .and_then(|(rest, token)| token.strip_prefix('@').filter(|name| valid_id(name)).map(|name| (rest, name)))
+    {
+        id = Some(name.to_owned());
+        base = rest.trim_end();
+    }
+    let Some(mark) = plain_mark(base, mapping)? else {
+        return Ok(None);
+    };
+    if keep && id.is_none() || id.is_some() && matches!(mark, Mark::Clear) {
+        return Err("Guide keep requires a named drawing".into());
+    }
+    Ok(Some(match id {
+        Some(id) => Mark::Named {
+            id,
+            mark: Box::new(mark),
+            keep,
+        },
+        None => mark,
+    }))
+}
+
+fn plain_mark(line: &str, mapping: Option<Mapping>) -> Result<Option<Mark>, String> {
     let mut words = line.split_whitespace();
     let verb = words.next().unwrap_or_default();
     if !matches!(
@@ -145,7 +194,7 @@ fn stroke(verb: &str, words: std::str::SplitWhitespace<'_>, m: Mapping) -> Resul
         .take(max + 1)
         .map(|w| w.parse::<i64>().map_err(|_| "invalid ink coordinate"))
         .collect::<Result<Vec<_>, _>>()?;
-    if nums.len() < 4 || nums.len() > max || !nums.len().is_multiple_of(2) {
+    if nums.len() < 4 || nums.len() > max || nums.len() % 2 != 0 {
         return Err("invalid ink path length".into());
     }
     let [fw, fh] = m.frame.map(i64::from);
@@ -257,6 +306,31 @@ fn annotation(verb: &str, mut words: std::str::SplitWhitespace<'_>, m: Mapping) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_marks_and_erase_are_bounded_and_read_only() {
+        let m = Mapping {
+            region: [0.0, 0.0, 100.0, 100.0],
+            frame: [100, 100],
+        };
+        assert_eq!(
+            mark("box 10 10 20 20 @target keep", Some(m)).unwrap(),
+            Some(Mark::Named {
+                id: "target".into(),
+                mark: Box::new(Mark::Rect([10, 10, 20, 20])),
+                keep: true,
+            })
+        );
+        assert_eq!(mark("erase @target", None).unwrap(), Some(Mark::Erase("target".into())));
+        assert!(mark("box 10 10 20 20 keep", Some(m)).is_err());
+        assert!(mark("clear @target", None).is_err());
+        assert!(mark("erase @invalid.id", None).is_err());
+        assert!(mark("erase @target keep", None).is_err());
+        assert!(matches!(
+            mark(r#"label 10 10 "Keep @target""#, Some(m)).unwrap(),
+            Some(Mark::Label { .. })
+        ));
+    }
 
     #[test]
     fn ink_maps_absolute_and_relative_paths_and_rejects_invalid_geometry() {

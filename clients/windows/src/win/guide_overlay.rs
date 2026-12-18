@@ -37,7 +37,12 @@ impl GuideOverlay {
             return Ok(());
         };
         let [x, y, w, h] = match mark.clone() {
-            Mark::Clear => return Ok(()),
+            Mark::Clear | Mark::Erase(_) => return Ok(()),
+            Mark::Named { mark: inner, .. } => {
+                self.update(Some(*inner))?;
+                self.rect = Some(mark);
+                return Ok(());
+            }
             Mark::Rect(rect) => rect,
             Mark::Ellipse(rect) => {
                 let [_, _, w, h] = rect;
