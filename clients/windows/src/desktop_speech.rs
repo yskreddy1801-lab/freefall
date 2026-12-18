@@ -54,7 +54,9 @@ fn request(
     transport.send_text(end).map_err(|_| "speech worker transport")?;
     let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline && !cancelled() {
-        let incoming = transport.recv(Duration::from_millis(100)).map_err(|_| "speech worker transport")?;
+        let incoming = transport
+            .recv(Duration::from_millis(100))
+            .map_err(|_| "speech worker transport")?;
         match incoming {
             Some(Incoming::Text(text)) => {
                 if cancelled() {
