@@ -1,6 +1,9 @@
 # Run only on a disposable elevated Windows CI runner. No provider, devices or
 # capture are opened. Exercise the actual installed application and remove it.
-param([Parameter(Mandatory = $true)] [string] $Msi)
+param(
+  [Parameter(Mandatory = $true)] [string] $Msi,
+  [switch] $TestSpeechInference
+)
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $Msi = (Resolve-Path -LiteralPath $Msi).Path
@@ -32,6 +35,22 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "Installed local speech runtime failed import" }
   if (-not (Test-Path -LiteralPath $SpeechShortcut -PathType Leaf)) { throw "Speech setup shortcut missing" }
   if (-not (Test-Path -LiteralPath (Join-Path $Root "Setup-SaiVaAI-Speech.cmd") -PathType Leaf)) { throw "Speech setup script missing" }
+  if ($TestSpeechInference) {
+    # Explicit CI opt-in: hash-pinned public model files; synthetic audio
+    # only. The Rust test launches the installed brain with its real isolated
+    # child environment, authenticated WebSocket, media frames and deadlines.
+    & $Python -I -B -m freefall.cli speech-model install whisper:small
+    if ($LASTEXITCODE -ne 0) { throw "Installed speech model download failed" }
+    $PriorPython = $env:FREEFALL_PYTHON
+    try {
+      $env:FREEFALL_PYTHON = $Python
+      $Manifest = Join-Path $PSScriptRoot "..\..\Cargo.toml"
+      & cargo test --locked --manifest-path $Manifest -p freefall-windows --lib desktop_speech::tests::owned_speech_child_roundtrip_with_model -- --exact --ignored --nocapture
+      if ($LASTEXITCODE -ne 0) { throw "Installed speech worker roundtrip failed" }
+    } finally {
+      $env:FREEFALL_PYTHON = $PriorPython
+    }
+  }
   & (Join-Path $PSScriptRoot "test-preview-launcher.ps1") -PreviewDirectory $Root -Python $Python
   $Launcher = Start-Process -FilePath (Join-Path $Root "bin\SaiVaAI.exe") -PassThru
   $Deadline = [DateTime]::UtcNow.AddSeconds(20)

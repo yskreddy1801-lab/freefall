@@ -29,36 +29,44 @@ fn request(
     if consent != AudioConsent::Approved || cancelled() {
         return Err("local transcription not approved or cancelled".into());
     }
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|_| "speech worker startup")?;
+    let port = listener.local_addr().map_err(|_| "speech worker startup")?.port();
     drop(listener);
-    let owner = OwnedBrain::spawn_speech(python, port, fixture)?;
-    let mut transport = owner.into_transport(Duration::from_secs(20), &cancelled)?;
+    let owner = OwnedBrain::spawn_speech(python, port, fixture).map_err(|_| "speech worker startup")?;
+    let connection = owner.into_transport(Duration::from_secs(20), &cancelled);
+    let mut transport = connection.map_err(|_| "speech worker startup")?;
     if cancelled() {
         return Err("local transcription cancelled".into());
     }
-    transport.send_text(json!({"type":"speech.begin","data":{"rate":24000}}).to_string())?;
+    let begin = json!({"type":"speech.begin","data":{"rate":24000}}).to_string();
+    transport.send_text(begin).map_err(|_| "speech worker transport")?;
     for (i, chunk) in pcm.chunks().enumerate() {
         if cancelled() {
             return Err("local transcription cancelled".into());
         }
-        transport.send_binary(media::encode(MediaKind::AudioIn, i as f64, i as u32 + 1, chunk))?;
+        let packet = media::encode(MediaKind::AudioIn, i as f64, i as u32 + 1, chunk);
+        transport.send_binary(packet).map_err(|_| "speech worker transport")?;
     }
     if cancelled() {
         return Err("local transcription cancelled".into());
     }
-    transport.send_text(json!({"type":"input.audio.end","data":{}}).to_string())?;
+    let end = json!({"type":"input.audio.end","data":{}}).to_string();
+    transport.send_text(end).map_err(|_| "speech worker transport")?;
     let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline && !cancelled() {
-        match transport.recv(Duration::from_millis(100))? {
+        let incoming = transport.recv(Duration::from_millis(100)).map_err(|_| "speech worker transport")?;
+        match incoming {
             Some(Incoming::Text(text)) => {
                 if cancelled() {
                     return Err("local transcription cancelled".into());
                 }
                 let event: serde_json::Value =
-                    serde_json::from_str(&text).map_err(|_| "invalid local speech response")?;
+                    serde_json::from_str(&text).map_err(|_| "speech worker invalid response")?;
+                if event["type"] == "speech.error" {
+                    return Err(speech_error(&event).into());
+                }
                 if event["type"] != "speech.result" {
-                    return Err("local transcription failed; verify installed speech model".into());
+                    return Err("speech worker invalid response".into());
                 }
                 let transcript = event["data"]["text"].as_str().ok_or("invalid transcript")?;
                 if transcript.len() > 16_384 {
@@ -66,17 +74,58 @@ fn request(
                 }
                 return Ok(transcript.to_owned());
             }
-            Some(_) => return Err("local speech child closed or sent unexpected data".into()),
+            Some(_) => return Err("speech worker transport".into()),
             None => {}
         }
     }
-    Err("local transcription cancelled or timed out".into())
+    Err("speech worker deadline".into())
+}
+
+fn speech_error(event: &serde_json::Value) -> &'static str {
+    match event["data"]["code"].as_str() {
+        Some("audio_timeout") => "speech audio timeout",
+        Some("audio_invalid") => "speech audio invalid",
+        Some("model_unavailable") => "speech model unavailable",
+        Some("inference_timeout") => "speech inference timeout",
+        Some("inference_failed") => "speech inference failed",
+        _ => "speech worker invalid response",
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn speech_error_only_accepts_fixed_codes() {
+        assert_eq!(
+            speech_error(&json!({"data":{"code":"inference_timeout"}})),
+            "speech inference timeout"
+        );
+        assert_eq!(
+            speech_error(&json!({"data":{"code":"private path or unexpected detail"}})),
+            "speech worker invalid response"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a separately downloaded, verified Whisper small model"]
+    fn owned_speech_child_roundtrip_with_model() {
+        let python = PathBuf::from(std::env::var("FREEFALL_PYTHON").expect("installed Python required"));
+        let mut samples = Vec::with_capacity(240_000);
+        // Non-silent, synthetic five-second signal exercises actual model
+        // inference. It contains no recording or private data.
+        for i in 0..120_000 {
+            let phase = 2.0 * std::f64::consts::PI * 440.0 * f64::from(i) / 24_000.0;
+            samples.extend_from_slice(&((5000.0 * phase.sin()) as i16).to_le_bytes());
+        }
+        let pcm = LocalPcm::new(samples).unwrap();
+        let start = Instant::now();
+        let result = transcribe(&python, &pcm, AudioConsent::Approved, || false);
+        result.expect("installed speech inference roundtrip failed");
+        eprintln!("Local synthetic speech inference roundtrip: {:?}", start.elapsed());
+    }
 
     #[test]
     fn owned_speech_child_roundtrip_without_model_or_microphone() {

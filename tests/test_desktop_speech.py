@@ -3,10 +3,12 @@
 import asyncio
 import json
 import struct
+from types import SimpleNamespace
 
 import pytest
 
-from freefall.desktop_speech import MAX_PCM, Utterance, transcribe
+from freefall import desktop_speech
+from freefall.desktop_speech import MAX_PCM, ModelVerificationError, SpeechHub, Utterance, transcribe
 
 BEGIN = json.dumps({"type": "speech.begin", "data": {"rate": 24000}})
 END = json.dumps({"type": "input.audio.end", "data": {}})
@@ -40,3 +42,65 @@ def test_rejects_bad_audio(bad):
 def test_silence_and_explicit_fixture():
     assert asyncio.run(transcribe(b"\0" * 48000)) == ""
     assert asyncio.run(transcribe(b"\0" * 48000, fixture=True)) == "local speech transport fixture"
+
+
+class SpeechSocket:
+    request = SimpleNamespace(path="/v1/session")
+
+    def __init__(self, inputs):
+        self.inputs = iter(inputs)
+        self.sent = []
+        self.closed = []
+
+    async def recv(self):
+        return next(self.inputs)
+
+    async def send(self, value):
+        self.sent.append(json.loads(value))
+
+    async def close(self, *args):
+        self.closed.append(args)
+
+
+@pytest.mark.parametrize(
+    "error,code",
+    [
+        (ModelVerificationError("private model path"), "model_unavailable"),
+        (RuntimeError("private inference detail"), "inference_failed"),
+        (TimeoutError("private inference timeout detail"), "inference_timeout"),
+    ],
+)
+def test_worker_errors_are_bounded_codes(monkeypatch, error, code):
+    async def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(desktop_speech, "transcribe", fail)
+    socket = SpeechSocket([BEGIN, packet(1), END])
+    asyncio.run(SpeechHub("a" * 64).websocket(socket))
+    assert socket.sent == [{"type": "speech.error", "data": {"code": code}}]
+    assert socket.closed[0][0] == 1008
+
+
+def test_invalid_audio_gets_distinct_error():
+    socket = SpeechSocket([BEGIN, packet(2)])
+    asyncio.run(SpeechHub("a" * 64).websocket(socket))
+    assert socket.sent == [{"type": "speech.error", "data": {"code": "audio_invalid"}}]
+
+
+def test_one_shot_server_does_not_heartbeat_during_inference(monkeypatch):
+    from contextlib import asynccontextmanager
+    from io import BytesIO
+
+    captured = {}
+
+    @asynccontextmanager
+    async def fake_serve(*args, **kwargs):
+        captured.update(kwargs)
+        yield
+
+    monkeypatch.setattr(desktop_speech, "serve", fake_serve)
+    monkeypatch.setattr(desktop_speech.sys, "stdin", SimpleNamespace(buffer=BytesIO()))
+    asyncio.run(desktop_speech.run(12345, "a" * 64, False))
+    assert captured["ping_interval"] is None
+    assert captured["max_size"] == 48013
+    assert captured["process_request"] is not None

@@ -25,6 +25,12 @@ RATE = 24000
 MAX_PCM = RATE * 2 * 15
 HEADER = struct.Struct(">BdI")
 MODEL = "whisper:small"
+RECEIVE_TIMEOUT = 10
+INFERENCE_TIMEOUT = 110
+
+
+class ModelVerificationError(ValueError):
+    """The installed model failed its readiness or integrity check."""
 
 
 class Utterance:
@@ -67,13 +73,16 @@ class Utterance:
 
 def verify_model():
     if problem(MODEL):
-        raise ValueError("installed local speech model required")
+        raise ModelVerificationError("installed local speech model required")
     folder = model_dir(MODEL)
-    for name, (_, size, expected) in MODELS[MODEL].files.items():
-        with (folder / name).open("rb") as file:
-            digest = hashlib.file_digest(file, "sha256").hexdigest()
-        if (folder / name).stat().st_size != size or digest != expected:
-            raise ValueError("local speech model integrity check failed")
+    try:
+        for name, (_, size, expected) in MODELS[MODEL].files.items():
+            with (folder / name).open("rb") as file:
+                digest = hashlib.file_digest(file, "sha256").hexdigest()
+            if (folder / name).stat().st_size != size or digest != expected:
+                raise ModelVerificationError("local speech model integrity check failed")
+    except OSError as exc:
+        raise ModelVerificationError("local speech model could not be read") from exc
 
 
 async def transcribe(pcm, *, fixture=False):
@@ -100,18 +109,33 @@ class SpeechHub(Hub):
             return
         self.used = True
         utterance = Utterance()
+        stage = "audio"
         try:
-            async with asyncio.timeout(10):
+            async with asyncio.timeout(RECEIVE_TIMEOUT):
                 while (pcm := utterance.accept(await ws.recv())) is None:
                     pass
-            text = await asyncio.wait_for(transcribe(pcm, fixture=self.fixture), 110)
+            stage = "inference"
+            text = await asyncio.wait_for(transcribe(pcm, fixture=self.fixture), INFERENCE_TIMEOUT)
             await ws.send(json.dumps({"type": "speech.result", "data": {"text": text}}))
         except ConnectionClosed:
             pass
+        except TimeoutError:
+            await self.failure(ws, "audio_timeout" if stage == "audio" else "inference_timeout")
+        except ModelVerificationError:
+            await self.failure(ws, "model_unavailable")
         except Exception:
-            await ws.close(1008, "local speech request failed")
+            await self.failure(ws, "audio_invalid" if stage == "audio" else "inference_failed")
         finally:
             utterance.pcm.clear()
+
+    @staticmethod
+    async def failure(ws, code):
+        # Fixed codes only. Never forward exception messages, paths or audio.
+        try:
+            await ws.send(json.dumps({"type": "speech.error", "data": {"code": code}}))
+            await ws.close(1008, "local speech request failed")
+        except ConnectionClosed:
+            pass
 
 
 async def run(port, token, fixture):
@@ -125,6 +149,10 @@ async def run(port, token, fixture):
         "127.0.0.1",
         port,
         max_size=48013,
+        # The owned loopback process handles one bounded utterance; a
+        # heartbeat must not abort CPU-heavy inference. Request and client
+        # deadlines still bound the operation, and stdin EOF owns lifetime.
+        ping_interval=None,
         origins=[None],
         logger=logger,
         process_request=hub.authorize_handshake,
