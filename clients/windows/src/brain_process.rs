@@ -141,6 +141,11 @@ impl BrainProcess {
             "USERPROFILE",
             "APPDATA",
             "LOCALAPPDATA",
+            "NUMBER_OF_PROCESSORS",
+            "PROCESSOR_ARCHITECTURE",
+            "PROCESSOR_IDENTIFIER",
+            "PROCESSOR_LEVEL",
+            "PROCESSOR_REVISION",
         ] {
             if let Some(value) = std::env::var_os(name) {
                 command.env(name, value);
