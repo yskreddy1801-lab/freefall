@@ -41,6 +41,11 @@ try {
     # child environment, authenticated WebSocket, media frames and deadlines.
     & $Python -I -B -m freefall.cli speech-model install whisper:small
     if ($LASTEXITCODE -ne 0) { throw "Installed speech model download failed" }
+    # Compare standalone processing with the owned authenticated Rust path.
+    # The fixed fixture was synthesized offline; it contains no private speech.
+    $SpeechFixture = (Resolve-Path (Join-Path $PSScriptRoot "..\tests\fixtures\speech-hello-world.pcm")).Path
+    & $Python -I -B -u -c "import asyncio, pathlib, sys, time; from freefall.desktop_speech import transcribe; t=time.monotonic(); text=asyncio.run(transcribe(pathlib.Path(sys.argv[1]).read_bytes())).lower(); assert 'hello' in text and 'world' in text, 'direct inference did not recognize the fixture'; print('Direct synthetic speech inference:',round(time.monotonic()-t,2),'seconds')" $SpeechFixture
+    if ($LASTEXITCODE -ne 0) { throw "Installed standalone speech inference failed" }
     $PriorPython = $env:FREEFALL_PYTHON
     try {
       $env:FREEFALL_PYTHON = $Python

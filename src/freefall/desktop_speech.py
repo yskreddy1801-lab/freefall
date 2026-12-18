@@ -26,11 +26,18 @@ MAX_PCM = RATE * 2 * 15
 HEADER = struct.Struct(">BdI")
 MODEL = "whisper:small"
 RECEIVE_TIMEOUT = 10
-INFERENCE_TIMEOUT = 110
+VERIFY_TIMEOUT = 15
+LOAD_TIMEOUT = 60
+INFERENCE_TIMEOUT = 180
+TOTAL_WORK_TIMEOUT = VERIFY_TIMEOUT + LOAD_TIMEOUT + INFERENCE_TIMEOUT + 5
 
 
 class ModelVerificationError(ValueError):
     """The installed model failed its readiness or integrity check."""
+
+
+class SpeechStageError(RuntimeError):
+    """A fixed, safe stage code; the client must still enforce its deadline."""
 
 
 class Utterance:
@@ -90,8 +97,21 @@ async def transcribe(pcm, *, fixture=False):
         return "local speech transport fixture"
     if not heard_speech(pcm, RATE):
         return ""
-    await asyncio.to_thread(verify_model)
-    text = clean_transcript(await LocalTranscription(MODEL).transcribe(pcm, RATE))
+    try:
+        await asyncio.wait_for(asyncio.to_thread(verify_model), VERIFY_TIMEOUT)
+    except TimeoutError as exc:
+        raise SpeechStageError("model_verify_timeout") from exc
+    model = LocalTranscription(MODEL)
+    try:
+        await asyncio.wait_for(model.warm(), LOAD_TIMEOUT)
+    except TimeoutError as exc:
+        raise SpeechStageError("model_load_timeout") from exc
+    except Exception as exc:
+        raise SpeechStageError("model_load_failed") from exc
+    try:
+        text = clean_transcript(await asyncio.wait_for(model.transcribe(pcm, RATE), INFERENCE_TIMEOUT))
+    except TimeoutError as exc:
+        raise SpeechStageError("inference_timeout") from exc
     if len(text.encode("utf-8")) > 16384:
         raise ValueError("transcript too large")
     return text
@@ -115,7 +135,7 @@ class SpeechHub(Hub):
                 while (pcm := utterance.accept(await ws.recv())) is None:
                     pass
             stage = "inference"
-            text = await asyncio.wait_for(transcribe(pcm, fixture=self.fixture), INFERENCE_TIMEOUT)
+            text = await asyncio.wait_for(transcribe(pcm, fixture=self.fixture), TOTAL_WORK_TIMEOUT)
             await ws.send(json.dumps({"type": "speech.result", "data": {"text": text}}))
         except ConnectionClosed:
             pass
@@ -123,6 +143,11 @@ class SpeechHub(Hub):
             await self.failure(ws, "audio_timeout" if stage == "audio" else "inference_timeout")
         except ModelVerificationError:
             await self.failure(ws, "model_unavailable")
+        except SpeechStageError as exc:
+            code = str(exc)
+            if code not in {"model_verify_timeout", "model_load_timeout", "model_load_failed", "inference_timeout"}:
+                code = "inference_failed"
+            await self.failure(ws, code)
         except Exception:
             await self.failure(ws, "audio_invalid" if stage == "audio" else "inference_failed")
         finally:

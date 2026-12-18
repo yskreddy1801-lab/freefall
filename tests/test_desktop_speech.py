@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from freefall import desktop_speech
-from freefall.desktop_speech import MAX_PCM, ModelVerificationError, SpeechHub, Utterance, transcribe
+from freefall.desktop_speech import MAX_PCM, ModelVerificationError, SpeechHub, SpeechStageError, Utterance, transcribe
 
 BEGIN = json.dumps({"type": "speech.begin", "data": {"rate": 24000}})
 END = json.dumps({"type": "input.audio.end", "data": {}})
@@ -68,6 +68,10 @@ class SpeechSocket:
         (ModelVerificationError("private model path"), "model_unavailable"),
         (RuntimeError("private inference detail"), "inference_failed"),
         (TimeoutError("private inference timeout detail"), "inference_timeout"),
+        (SpeechStageError("model_verify_timeout"), "model_verify_timeout"),
+        (SpeechStageError("model_load_timeout"), "model_load_timeout"),
+        (SpeechStageError("model_load_failed"), "model_load_failed"),
+        (SpeechStageError("private diagnostic not in allowlist"), "inference_failed"),
     ],
 )
 def test_worker_errors_are_bounded_codes(monkeypatch, error, code):
@@ -104,3 +108,42 @@ def test_one_shot_server_does_not_heartbeat_during_inference(monkeypatch):
     assert captured["ping_interval"] is None
     assert captured["max_size"] == 48013
     assert captured["process_request"] is not None
+
+
+def test_worker_distinguishes_model_load_and_decode(monkeypatch):
+    monkeypatch.setattr(desktop_speech, "heard_speech", lambda *_: True)
+    monkeypatch.setattr(desktop_speech, "verify_model", lambda: None)
+    stages = []
+
+    class TestModel:
+        def __init__(self, spec):
+            assert spec == "whisper:small"
+
+        async def warm(self):
+            stages.append("load")
+
+        async def transcribe(self, pcm, rate):
+            assert rate == 24000
+            stages.append("decode")
+            return "hello world"
+
+    monkeypatch.setattr(desktop_speech, "LocalTranscription", TestModel)
+    assert asyncio.run(transcribe(bytes(48000))) == "hello world"
+    assert stages == ["load", "decode"]
+
+
+def test_model_load_timeout_is_classified(monkeypatch):
+    monkeypatch.setattr(desktop_speech, "heard_speech", lambda *_: True)
+    monkeypatch.setattr(desktop_speech, "verify_model", lambda: None)
+    monkeypatch.setattr(desktop_speech, "LOAD_TIMEOUT", 0.01)
+
+    class SlowModel:
+        def __init__(self, spec):
+            pass
+
+        async def warm(self):
+            await asyncio.sleep(1)
+
+    monkeypatch.setattr(desktop_speech, "LocalTranscription", SlowModel)
+    with pytest.raises(SpeechStageError, match="model_load_timeout"):
+        asyncio.run(transcribe(bytes(48000)))

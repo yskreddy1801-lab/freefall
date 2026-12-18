@@ -52,7 +52,9 @@ fn request(
     }
     let end = json!({"type":"input.audio.end","data":{}}).to_string();
     transport.send_text(end).map_err(|_| "speech worker transport")?;
-    let deadline = Instant::now() + Duration::from_secs(120);
+    // The worker bounds verification, model loading and decoding separately.
+    // Leave a small allowance for its final response, not an unbounded wait.
+    let deadline = Instant::now() + Duration::from_secs(270);
     while Instant::now() < deadline && !cancelled() {
         let incoming = transport
             .recv(Duration::from_millis(100))
@@ -88,6 +90,9 @@ fn speech_error(event: &serde_json::Value) -> &'static str {
         Some("audio_timeout") => "speech audio timeout",
         Some("audio_invalid") => "speech audio invalid",
         Some("model_unavailable") => "speech model unavailable",
+        Some("model_verify_timeout") => "speech model verification timeout",
+        Some("model_load_timeout") => "speech model load timeout",
+        Some("model_load_failed") => "speech model load failed",
         Some("inference_timeout") => "speech inference timeout",
         Some("inference_failed") => "speech inference failed",
         _ => "speech worker invalid response",
@@ -115,17 +120,16 @@ mod tests {
     #[ignore = "requires a separately downloaded, verified Whisper small model"]
     fn owned_speech_child_roundtrip_with_model() {
         let python = PathBuf::from(std::env::var("FREEFALL_PYTHON").expect("installed Python required"));
-        let mut samples = Vec::with_capacity(240_000);
-        // Non-silent, synthetic five-second signal exercises actual model
-        // inference. It contains no recording or private data.
-        for i in 0..120_000 {
-            let phase = 2.0 * std::f64::consts::PI * 440.0 * f64::from(i) / 24_000.0;
-            samples.extend_from_slice(&((5000.0 * phase.sin()) as i16).to_le_bytes());
-        }
-        let pcm = LocalPcm::new(samples).unwrap();
+        // Deterministic synthetic spoken words, not a tone or private
+        // recording. Use the exact PCM fixture in both direct and IPC tests.
+        let pcm = LocalPcm::new(include_bytes!("../tests/fixtures/speech-hello-world.pcm").to_vec()).unwrap();
         let start = Instant::now();
         let result = transcribe(&python, &pcm, AudioConsent::Approved, || false);
-        result.expect("installed speech inference roundtrip failed");
+        let text = result.expect("installed speech inference roundtrip failed").to_lowercase();
+        assert!(
+            text.contains("hello") && text.contains("world"),
+            "installed model did not recognize the expected fixture words"
+        );
         eprintln!("Local synthetic speech inference roundtrip: {:?}", start.elapsed());
     }
 

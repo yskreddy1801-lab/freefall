@@ -286,6 +286,11 @@ impl Preview {
                         "speech model unavailable" => {
                             "Local speech model unavailable. Check Speech Setup. Recording discarded."
                         }
+                        "speech model verification timeout" => {
+                            "Speech model verification timed out. Recording discarded."
+                        }
+                        "speech model load timeout" => "Speech model loading timed out. Recording discarded.",
+                        "speech model load failed" => "Speech model loading failed. Recording discarded.",
                         "speech inference failed" => "Local model inference failed. Recording discarded.",
                         "speech worker invalid response" => {
                             "Speech worker returned an invalid response. Recording discarded."
