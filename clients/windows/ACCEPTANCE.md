@@ -37,7 +37,7 @@ all native binaries, launch plans, Start Menu shortcut, launcher open/close
 and uninstall. MSI is unsigned; CI success does not replace user acceptance.
 
 Remaining limits: foreground loss cancels Live; real cloud providers require
-credentials and separately approved test data. Guide renders bounded rectangles, ellipses, arrows, lines, text cards and numbered steps. Advanced ink strokes, styling, retained drawing IDs and animation parity remain unimplemented. The status HUD is not the complete macOS animated
+credentials and separately approved test data. Guide renders bounded rectangles, ellipses, arrows, lines, text cards and numbered steps. Guide also supports bounded freehand stroke, pen and marker paths. Ink renders immediately, rather than animated; styling, retained drawing IDs and animation parity remain unimplemented. The status HUD is not the complete macOS animated
 companion. Native MCP supports private read-only attachment and separately approved Background tasks; unrestricted raw MCP command injection remains disabled; typed UIA actions are supported. Installer signing and physical acceptance remain release gates.
 
 
@@ -78,3 +78,6 @@ Opt in to the companion during Guide. Verify the companion eases toward a render
 
 ### MCP direct actions
 In separately approved Private actions + local MCP mode, list accessibility elements with `saiva_list_elements`, then use `saiva_element_action` with the returned table ID, element number and press/focus/type. The native action policy and sensitive-action confirmation still apply. Verify stale table IDs, read-only mode, malformed arguments and off-target controls are denied. `saiva_pause` cancels current work and blocks new MCP task submissions; `saiva_resume` permits new submissions without replay. Manual native requests are unaffected by the MCP pause flag.
+
+### Guide ink paths
+Ask Guide to draw a freehand path with `stroke`, `pen` or `marker`. Verify marker is wider, all coordinates map to the approved display, marks never move the mouse, and Clear/Stop removes every path. Verify paths outside the captured frame, repeated single-point paths, excessive points and unsupported options are rejected. CI parser tests exercise absolute and relative path geometry; physical desktop rendering remains a release check.

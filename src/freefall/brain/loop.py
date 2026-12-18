@@ -466,6 +466,9 @@ class Brain:
                 "box": {"x", "y", "w", "h"},
                 "ellipse": {"x", "y", "w", "h"},
                 "line": {"x1", "y1", "x2", "y2"},
+                "stroke": {"pts"},
+                "pen": {"x", "y", "moves"},
+                "marker": {"x", "y", "moves"},
                 "label": {"x", "y", "text"},
                 "card": {"x", "y", "text"},
                 "text": {"x", "y", "text"},
@@ -1047,6 +1050,7 @@ class Brain:
             prompt += (
                 "\nWindows Guide also supports plain box X Y W H, ellipse X Y W H, line X1 Y1 X2 Y2, "
                 'label X Y "text", card X Y "text", text X Y "text", step K X Y "label". '
+                "For ink, use stroke X1 Y1 X2 Y2 ... or pen/marker X Y DX DY ... (relative moves). "
                 "Use short annotations, never request credentials, and do not add ids, colors or other options. "
                 "All marks expire automatically. Answer using say as before.\n"
             )

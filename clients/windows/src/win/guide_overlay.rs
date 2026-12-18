@@ -3,7 +3,8 @@
 use freefall_client_core::guide::Mark;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateEllipticRgn, CreatePolygonRgn, DeleteObject, HGDIOBJ, HRGN, RGN_DIFF, SetWindowRgn, WINDING,
+    CombineRgn, CreateEllipticRgn, CreatePolygonRgn, CreateRectRgn, DeleteObject, HGDIOBJ, HRGN, RGN_DIFF, RGN_OR,
+    SetWindowRgn, WINDING,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, LWA_ALPHA, SW_SHOWNOACTIVATE, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
@@ -53,6 +54,12 @@ impl GuideOverlay {
                 let (bounds, polygon) = arrow_polygon(points, arrow)?;
                 // SAFETY: fixed finite polygon within the validated local window bounds.
                 let region = unsafe { CreatePolygonRgn(&polygon, WINDING) };
+                self.shaped(bounds, region)?;
+                self.rect = Some(mark);
+                return Ok(());
+            }
+            Mark::Stroke { points, wide } => {
+                let (bounds, region) = stroke_region(&points, wide)?;
                 self.shaped(bounds, region)?;
                 self.rect = Some(mark);
                 return Ok(());
@@ -199,6 +206,66 @@ impl GuideOverlay {
         }
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         Ok(())
+    }
+}
+
+/// One layered, capture-excluded window per path, not one per segment.
+/// All temporary GDI regions are freed even on a failed union.
+fn stroke_region(points: &[[i32; 2]], wide: bool) -> Result<([i32; 4], HRGN), String> {
+    if !(2..=65).contains(&points.len()) || points.iter().flatten().any(|v| !(-32768..=32768).contains(v)) {
+        return Err("invalid Guide ink geometry".into());
+    }
+    let radius = if wide { 8 } else { 3 };
+    let left = points.iter().map(|p| p[0]).min().unwrap() - radius;
+    let top = points.iter().map(|p| p[1]).min().unwrap() - radius;
+    let width = points.iter().map(|p| p[0]).max().unwrap() - left + radius + 1;
+    let height = points.iter().map(|p| p[1]).max().unwrap() - top + radius + 1;
+    if width > 32768 || height > 32768 || points.windows(2).all(|p| p[0] == p[1]) {
+        return Err("invalid Guide ink extent".into());
+    }
+    // SAFETY: validated finite geometry; the returned region has a single
+    // owner, and every temporary shape is deleted after the union attempt.
+    unsafe {
+        let region = CreateRectRgn(0, 0, 0, 0);
+        if region.0.is_null() {
+            return Err("Guide ink region unavailable".into());
+        }
+        let merge = |part: HRGN| {
+            if part.0.is_null() {
+                return false;
+            }
+            let result = CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
+            let _ = DeleteObject(HGDIOBJ(part.0));
+            result.0 != 0
+        };
+        for &[x, y] in points {
+            let (x, y) = (x - left, y - top);
+            if !merge(CreateEllipticRgn(x - radius, y - radius, x + radius + 1, y + radius + 1)) {
+                let _ = DeleteObject(HGDIOBJ(region.0));
+                return Err("Guide ink cap rejected".into());
+            }
+        }
+        for pair in points.windows(2) {
+            let ([x, y], [tx, ty]) = (pair[0], pair[1]);
+            let dx = f64::from(tx - x);
+            let dy = f64::from(ty - y);
+            let length = dx.hypot(dy);
+            if length < 1.0 {
+                continue;
+            }
+            let ox = -dy / length * f64::from(radius);
+            let oy = dx / length * f64::from(radius);
+            let point = |x: i32, y: i32, side: f64| POINT {
+                x: (f64::from(x - left) + side * ox).round() as i32,
+                y: (f64::from(y - top) + side * oy).round() as i32,
+            };
+            let polygon = [point(x, y, 1.0), point(tx, ty, 1.0), point(tx, ty, -1.0), point(x, y, -1.0)];
+            if !merge(CreatePolygonRgn(&polygon, WINDING)) {
+                let _ = DeleteObject(HGDIOBJ(region.0));
+                return Err("Guide ink segment rejected".into());
+            }
+        }
+        Ok(([left, top, width, height], region))
     }
 }
 

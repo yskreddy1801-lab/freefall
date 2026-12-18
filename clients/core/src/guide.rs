@@ -11,6 +11,7 @@ pub enum Mark {
     Ellipse([i32; 4]),
     Arrow([i32; 4]),
     Line([i32; 4]),
+    Stroke { points: Vec<[i32; 2]>, wide: bool },
     Label { rect: [i32; 4], text: String },
 }
 
@@ -23,6 +24,7 @@ impl Mark {
                 Some([x.saturating_add(w / 2), y.saturating_add(h / 2)])
             }
             Self::Arrow([_, _, x, y]) | Self::Line([_, _, x, y]) => Some([*x, *y]),
+            Self::Stroke { points, .. } => points.last().copied(),
             Self::Label { rect: [x, y, _, _], .. } => Some([*x, *y]),
         }
     }
@@ -39,6 +41,9 @@ pub fn mark(line: &str, mapping: Option<Mapping>) -> Result<Option<Mark>, String
             | "ellipse"
             | "arrow"
             | "line"
+            | "stroke"
+            | "pen"
+            | "marker"
             | "clear"
             | "label"
             | "card"
@@ -58,6 +63,9 @@ pub fn mark(line: &str, mapping: Option<Mapping>) -> Result<Option<Mark>, String
     let m = mapping.ok_or("no_frame_mapping")?;
     if matches!(verb, "label" | "card" | "text" | "step" | "point") {
         return annotation(verb, words, m).map(Some);
+    }
+    if matches!(verb, "stroke" | "pen" | "marker") {
+        return stroke(verb, words, m).map(Some);
     }
     let nums = words
         .map(|w| w.parse::<i64>().map_err(|_| "invalid guide coordinate".to_string()))
@@ -129,6 +137,58 @@ pub fn mark(line: &str, mapping: Option<Mapping>) -> Result<Option<Mark>, String
     Ok(Some(Mark::Rect(rect)))
 }
 
+// Ink is a display-only path. Relative pen/marker moves are mapped to
+// absolute frame coordinates before scaling, never to cursor movement.
+fn stroke(verb: &str, words: std::str::SplitWhitespace<'_>, m: Mapping) -> Result<Mark, String> {
+    let max = if verb == "stroke" { 96 } else { 130 };
+    let nums = words
+        .take(max + 1)
+        .map(|w| w.parse::<i64>().map_err(|_| "invalid ink coordinate"))
+        .collect::<Result<Vec<_>, _>>()?;
+    if nums.len() < 4 || nums.len() > max || !nums.len().is_multiple_of(2) {
+        return Err("invalid ink path length".into());
+    }
+    let [fw, fh] = m.frame.map(i64::from);
+    let [left, top, width, height] = m.region;
+    if fw <= 0 || fh <= 0 || !m.region.iter().all(|v| v.is_finite()) || width <= 0.0 || height <= 0.0 {
+        return Err("invalid ink mapping".into());
+    }
+    let mut points = Vec::with_capacity(nums.len() / 2);
+    let mut last = [0_i64, 0_i64];
+    for (i, pair) in nums.chunks_exact(2).enumerate() {
+        let [x, y] = [pair[0], pair[1]];
+        last = if i == 0 || verb == "stroke" {
+            [x, y]
+        } else {
+            [
+                last[0].checked_add(x).ok_or("ink coordinate overflow")?,
+                last[1].checked_add(y).ok_or("ink coordinate overflow")?,
+            ]
+        };
+        if !(0..fw).contains(&last[0]) || !(0..fh).contains(&last[1]) {
+            return Err("ink point outside frame".into());
+        }
+        let point = [
+            (left + last[0] as f64 * width / fw as f64).round(),
+            (top + last[1] as f64 * height / fh as f64).round(),
+        ];
+        if point.iter().any(|v| !v.is_finite() || v.abs() > 32768.0) {
+            return Err("ink point exceeds desktop bounds".into());
+        }
+        let point = point.map(|v| v as i32);
+        if points.last() != Some(&point) {
+            points.push(point);
+        }
+    }
+    if points.len() < 2 {
+        return Err("empty ink path".into());
+    }
+    Ok(Mark::Stroke {
+        points,
+        wide: verb == "marker",
+    })
+}
+
 // Text is inert, bounded and rendered with a local attribution label. The
 // planner additionally rejects credential-soliciting annotation content.
 fn annotation(verb: &str, mut words: std::str::SplitWhitespace<'_>, m: Mapping) -> Result<Mark, String> {
@@ -197,6 +257,38 @@ fn annotation(verb: &str, mut words: std::str::SplitWhitespace<'_>, m: Mapping) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ink_maps_absolute_and_relative_paths_and_rejects_invalid_geometry() {
+        let m = Mapping {
+            region: [100.0, 50.0, 200.0, 100.0],
+            frame: [100, 50],
+        };
+        let points = vec![[120, 70], [140, 80], [130, 90]];
+        assert_eq!(
+            mark("stroke 10 10 20 15 15 20", Some(m)).unwrap(),
+            Some(Mark::Stroke {
+                points: points.clone(),
+                wide: false,
+            })
+        );
+        assert_eq!(
+            mark("marker 10 10 10 5 -5 5", Some(m)).unwrap(),
+            Some(Mark::Stroke { points, wide: true })
+        );
+        for line in [
+            "stroke 10 10 10 10",
+            "stroke 10 10 100 15",
+            "pen 10 10 -11 0",
+            "pen 10 10 9223372036854775807 0",
+            "marker 10 10 1",
+            "stroke 10 10 20 20 color=red",
+        ] {
+            assert!(mark(line, Some(m)).is_err(), "{line}");
+        }
+        let oversized = format!("stroke {}", "10 10 ".repeat(49));
+        assert!(mark(&oversized, Some(m)).is_err());
+    }
 
     #[test]
     fn marks_map_frame_pixels_without_posting_input() {

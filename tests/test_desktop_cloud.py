@@ -441,3 +441,25 @@ def test_mcp_typed_action_requires_background_approval_and_exact_args(monkeypatc
     with pytest.raises(ValueError):
         asyncio.run(session.call("element_action", **args))
     assert len(calls) == 1
+
+
+def test_windows_guide_ink_accepts_only_plain_paths():
+    from freefall.brain.loop import Brain, BrainConfig
+    from freefall.commands import Command
+    from freefall.draw import DrawBudget
+
+    brain = Brain.__new__(Brain)
+    brain.cfg = BrainConfig(guide=True, draw=False, windows_draw=True)
+    brain.draw_budget = DrawBudget()
+    shapes = [
+        ("stroke", {"pts": [[10, 10], [20, 20]]}),
+        ("pen", {"x": 10, "y": 10, "moves": [[10, 10]]}),
+        ("marker", {"x": 10, "y": 10, "moves": [[10, 10]]}),
+    ]
+    for verb, args in shapes:
+        cmd = Command(verb, args, verb)
+        assert brain._draw_refusal(cmd) is None
+        assert brain._draw_refusal(Command(verb, args | {"keep": True}, verb)) is not None
+        assert brain._draw_refusal(Command(verb, args | {"color": "red"}, verb)) is not None
+    brain.cfg.windows_draw = False
+    assert brain._draw_refusal(Command("stroke", shapes[0][1], "stroke")) is not None
