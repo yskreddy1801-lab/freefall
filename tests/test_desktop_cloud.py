@@ -444,12 +444,15 @@ def test_mcp_typed_action_requires_background_approval_and_exact_args(monkeypatc
 
 
 def test_windows_guide_ink_accepts_only_plain_paths():
+    from types import SimpleNamespace
+
     from freefall.brain.loop import Brain, BrainConfig
     from freefall.commands import Command
     from freefall.draw import DrawBudget
 
     brain = Brain.__new__(Brain)
     brain.cfg = BrainConfig(guide=True, draw=False, windows_draw=True)
+    brain.clock = SimpleNamespace(now=lambda: 0.0)
     brain.draw_budget = DrawBudget()
     shapes = [
         ("stroke", {"pts": [[10, 10], [20, 20]]}),
