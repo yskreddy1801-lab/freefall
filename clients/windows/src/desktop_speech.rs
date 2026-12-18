@@ -125,7 +125,9 @@ mod tests {
         let pcm = LocalPcm::new(include_bytes!("../tests/fixtures/speech-hello-world.pcm").to_vec()).unwrap();
         let start = Instant::now();
         let result = transcribe(&python, &pcm, AudioConsent::Approved, || false);
-        let text = result.expect("installed speech inference roundtrip failed").to_lowercase();
+        let text = result
+            .expect("installed speech inference roundtrip failed")
+            .to_lowercase();
         assert!(
             text.contains("hello") && text.contains("world"),
             "installed model did not recognize the expected fixture words"
