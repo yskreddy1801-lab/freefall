@@ -245,7 +245,12 @@ fn stroke_region(points: &[[i32; 2]], wide: bool) -> Result<([i32; 4], HRGN), St
         };
         for &[x, y] in points {
             let (x, y) = (x - left, y - top);
-            if !merge(CreateEllipticRgn(x - radius, y - radius, x + radius + 1, y + radius + 1)) {
+            if !merge(CreateEllipticRgn(
+                x - radius,
+                y - radius,
+                x + radius + 1,
+                y + radius + 1,
+            )) {
                 let _ = DeleteObject(HGDIOBJ(region.0));
                 return Err("Guide ink cap rejected".into());
             }
@@ -264,7 +269,12 @@ fn stroke_region(points: &[[i32; 2]], wide: bool) -> Result<([i32; 4], HRGN), St
                 x: (f64::from(x - left) + side * ox).round() as i32,
                 y: (f64::from(y - top) + side * oy).round() as i32,
             };
-            let polygon = [point(x, y, 1.0), point(tx, ty, 1.0), point(tx, ty, -1.0), point(x, y, -1.0)];
+            let polygon = [
+                point(x, y, 1.0),
+                point(tx, ty, 1.0),
+                point(tx, ty, -1.0),
+                point(x, y, -1.0),
+            ];
             if !merge(CreatePolygonRgn(&polygon, WINDING)) {
                 let _ = DeleteObject(HGDIOBJ(region.0));
                 return Err("Guide ink segment rejected".into());

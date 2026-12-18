@@ -41,9 +41,7 @@ pub fn mark(line: &str, mapping: Option<Mapping>) -> Result<Option<Mark>, String
     let mut words = line.split_whitespace();
     if words.next() == Some("erase") {
         return match (words.next(), words.next()) {
-            (Some(id), None) if id.strip_prefix('@').is_some_and(valid_id) => {
-                Ok(Some(Mark::Erase(id[1..].to_owned())))
-            }
+            (Some(id), None) if id.strip_prefix('@').is_some_and(valid_id) => Ok(Some(Mark::Erase(id[1..].to_owned()))),
             _ => Err("invalid Guide erase id".into()),
         };
     }
@@ -56,10 +54,12 @@ pub fn mark(line: &str, mapping: Option<Mapping>) -> Result<Option<Mark>, String
         base = rest.trim_end();
     }
     let mut id = None;
-    if let Some((rest, name)) = base
-        .rsplit_once(char::is_whitespace)
-        .and_then(|(rest, token)| token.strip_prefix('@').filter(|name| valid_id(name)).map(|name| (rest, name)))
-    {
+    if let Some((rest, name)) = base.rsplit_once(char::is_whitespace).and_then(|(rest, token)| {
+        token
+            .strip_prefix('@')
+            .filter(|name| valid_id(name))
+            .map(|name| (rest, name))
+    }) {
         id = Some(name.to_owned());
         base = rest.trim_end();
     }
