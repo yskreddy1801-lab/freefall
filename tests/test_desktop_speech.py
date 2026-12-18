@@ -104,9 +104,8 @@ def test_one_shot_server_does_not_heartbeat_during_inference(monkeypatch):
         yield
 
     monkeypatch.setattr(desktop_speech, "serve", fake_serve)
-    monkeypatch.setattr(desktop_speech.sys, "stdin", SimpleNamespace(fileno=lambda: 0))
     monkeypatch.setattr(desktop_speech, "wait_for_parent", lambda fd: None)
-    asyncio.run(desktop_speech.run(12345, "a" * 64, False))
+    asyncio.run(desktop_speech.run(12345, "a" * 64, False, 0))
     assert captured["ping_interval"] is None
     assert captured["max_size"] == 48013
     assert captured["process_request"] is not None
@@ -151,23 +150,32 @@ def test_model_load_timeout_is_classified(monkeypatch):
         asyncio.run(transcribe(bytes(48000)))
 
 
-def test_parent_lifetime_read_waits_for_eof():
+def test_parent_lifetime_read_waits_on_private_pipe_until_eof():
     read_fd, write_fd = os.pipe()
+    parent_fd = desktop_speech.isolate_lifetime_pipe(read_fd)
     done = threading.Event()
 
     def watch():
-        desktop_speech.wait_for_parent(read_fd)
+        desktop_speech.wait_for_parent(parent_fd)
         done.set()
 
     worker = threading.Thread(target=watch, daemon=True)
     worker.start()
     try:
+        assert parent_fd != read_fd
+        assert not os.get_inheritable(parent_fd)
+        assert not os.get_inheritable(read_fd)
         assert not done.wait(0.05)
+        # Native imports may inspect stdin even while the lifetime watcher
+        # blocks. Its original descriptor must now be NUL, not the pipe.
+        assert os.read(read_fd, 1) == b""
+        os.fstat(read_fd)
         os.write(write_fd, b"unexpected data")
         assert not done.wait(0.05)
     finally:
         os.close(write_fd)
         worker.join(2)
+        os.close(parent_fd)
         os.close(read_fd)
     assert done.is_set()
 

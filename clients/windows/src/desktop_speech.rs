@@ -73,7 +73,9 @@ fn request(
                     if let Some(diagnostics) = event["data"]["diagnostics"].as_array() {
                         for frame in diagnostics.iter().take(32).filter_map(serde_json::Value::as_str) {
                             if frame.len() <= 220
-                                && frame.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.<>:".contains(&b))
+                                && frame
+                                    .bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || b"_.<>:".contains(&b))
                             {
                                 eprintln!("Speech model load stack: {frame}");
                             }

@@ -83,9 +83,27 @@ def model_load_diagnostics():
     return tuple(result)
 
 
+def isolate_lifetime_pipe(fd):
+    """Keep the parent's pipe private, and present NUL as standard input."""
+    parent_fd = os.dup(fd)
+    try:
+        os.set_inheritable(parent_fd, False)
+        null_fd = os.open(os.devnull, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        try:
+            # Windows native DLL initialization can inspect fd 0 (including
+            # NumPy's BLAS runtime). A pending read on the original pipe can
+            # deadlock that inspection, even when using unbuffered os.read.
+            # Redirect fd 0 to NUL before starting any lifetime reader.
+            os.dup2(null_fd, fd, inheritable=False)
+        finally:
+            os.close(null_fd)
+    except BaseException:
+        os.close(parent_fd)
+        raise
+    return parent_fd
+
+
 def wait_for_parent(fd):
-    # Never hold Python's buffered stdin lock while waiting for the lifetime
-    # pipe. Native library imports may inspect or wrap the standard streams.
     # The parent writes no data; EOF (or a broken pipe) means it has gone away.
     try:
         while os.read(fd, 4096):
@@ -221,7 +239,7 @@ class SpeechHub(Hub):
             pass
 
 
-async def run(port, token, fixture):
+async def run(port, token, fixture, parent_fd):
     logger = logging.getLogger("freefall.desktop.speech")
     logger.setLevel(logging.WARNING)
     logger.propagate = False
@@ -240,7 +258,7 @@ async def run(port, token, fixture):
         logger=logger,
         process_request=hub.authorize_handshake,
     ):
-        await asyncio.to_thread(wait_for_parent, sys.stdin.fileno())
+        await asyncio.to_thread(wait_for_parent, parent_fd)
 
 
 def main():
@@ -251,7 +269,11 @@ def main():
     token = os.environ.pop("FREEFALL_DESKTOP_SESSION_TOKEN", "")
     if not 1 <= args.port <= 65535 or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
         return 2
-    asyncio.run(run(args.port, token, args.fixture))
+    parent_fd = isolate_lifetime_pipe(sys.stdin.fileno())
+    try:
+        asyncio.run(run(args.port, token, args.fixture, parent_fd))
+    finally:
+        os.close(parent_fd)
     return 0
 
 
