@@ -197,14 +197,16 @@ if ($BuildExe) {
   $UnsignedBundle = Join-Path $BundleWork "bundle.exe"
   Push-Location $BundleWork
   try {
+    # Declare the public package source in the isolated build directory. WiX
+    # v5 resolves an explicit extension reference as package-id/version, using
+    # its own cache layout; do not guess that layout or select an unpinned DLL.
+    $NuGetConfig = '<configuration><packageSources><clear/><add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3"/></packageSources></configuration>'
+    Set-Content -LiteralPath (Join-Path $BundleWork "NuGet.Config") -Value $NuGetConfig -Encoding utf8
     & $Wix extension add $Extension
     if ($LASTEXITCODE -ne 0) { throw "Cannot install pinned WiX bundle extension" }
-    # Load only the one assembly from this fresh, version-pinned local cache;
-    # do not resolve an extension from a signing runner's global cache.
-    $ExtensionDll = @(Get-ChildItem -LiteralPath $BundleWork -Recurse -Force -File -Filter "WixToolset.Bal.wixext.dll")
-    if ($ExtensionDll.Count -ne 1) { throw "Expected one pinned WiX bundle extension assembly" }
-    $ExtensionPath = $ExtensionDll[0].FullName
-    & $Wix build (Join-Path $Here "SaiVaBundle.wxs") -arch x64 -ext $ExtensionPath -d "Version=$Version" -d "MsiPath=$Msi" -o $UnsignedBundle
+    & $Wix extension list $Extension
+    if ($LASTEXITCODE -ne 0) { throw "Cannot inspect pinned WiX bundle extension" }
+    & $Wix build (Join-Path $Here "SaiVaBundle.wxs") -arch x64 -ext $Extension -d "Version=$Version" -d "MsiPath=$Msi" -o $UnsignedBundle
     if ($LASTEXITCODE -ne 0) { throw "WiX EXE bootstrapper build failed" }
     if ($Signing) {
       # Burn caches the engine for repair/uninstall. Sign that engine before
