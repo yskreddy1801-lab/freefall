@@ -28,6 +28,7 @@ param(
   [switch] $RequireSigned,
   [switch] $BuildExe,
   [switch] $BundleOnly,
+  [switch] $CheckBundleExtension,
   [string] $BundleExtensionPackage
 )
 
@@ -41,6 +42,7 @@ if (([uri]$PythonUrl).Scheme -ne "https") { throw "Python archive URL must use H
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must be MAJOR.MINOR.PATCH" }
 if ($WixVersion -notmatch '^5\.\d+\.\d+$') { throw "The bundle requires a pinned WiX 5 version." }
 if ($BundleOnly -and -not $BuildExe) { throw "BundleOnly requires BuildExe." }
+if ($CheckBundleExtension -and ($BundleOnly -or $BuildExe)) { throw "Bundle extension preflight is a separate operation." }
 
 $Signing = -not [string]::IsNullOrEmpty($SigningThumbprint)
 if ($Signing -ne (-not [string]::IsNullOrEmpty($SignToolPath))) {
@@ -83,6 +85,65 @@ $Root = (Resolve-Path (Join-Path $Here "..\..\..")).Path
 $Out = Join-Path $Here "out"
 $Stage = Join-Path $Out "stage"
 
+function Get-SaiVaBalExtension([string] $BundleWork) {
+  # Retrieve the entire pinned package (not WiX's partially populated
+  # extension cache). Verify the NuGet signature before extracting or loading DLLs.
+  $PackageId = "wixtoolset.bal.wixext"
+  $Package = Join-Path $BundleWork "$PackageId.$WixVersion.nupkg"
+  $PackageUrl = "https://api.nuget.org/v3-flatcontainer/$PackageId/$WixVersion/$PackageId.$WixVersion.nupkg"
+  if ($BundleExtensionPackage) {
+    if (-not [IO.Path]::IsPathFullyQualified($BundleExtensionPackage) -or
+        -not (Test-Path -LiteralPath $BundleExtensionPackage -PathType Leaf)) {
+      throw "A pre-provisioned Bal package must be an absolute package file."
+    }
+    Copy-Item -LiteralPath $BundleExtensionPackage -Destination $Package
+  } else {
+    Invoke-WebRequest -Uri $PackageUrl -OutFile $Package -TimeoutSec 120 -MaximumRetryCount 2 -RetryIntervalSec 3 | Out-Null
+  }
+  & dotnet nuget verify $Package --all | Out-Host
+  if ($LASTEXITCODE -ne 0) { throw "Pinned WiX extension package signature verification failed." }
+  Write-Host "Verified package SHA-256: $((Get-FileHash -Algorithm SHA256 -LiteralPath $Package).Hash)"
+  $Extracted = Join-Path $BundleWork "package"
+  [IO.Compression.ZipFile]::ExtractToDirectory($Package, $Extracted)
+  $Spec = @(Get-ChildItem -LiteralPath $Extracted -Filter "*.nuspec" -File)
+  if ($Spec.Count -ne 1) { throw "Expected one WiX extension package manifest." }
+  [xml] $PackageManifest = Get-Content -LiteralPath $Spec[0].FullName -Raw
+  $ManifestId = $PackageManifest.SelectSingleNode("//*[local-name()='metadata']/*[local-name()='id']")
+  $ManifestVersion = $PackageManifest.SelectSingleNode("//*[local-name()='metadata']/*[local-name()='version']")
+  if ($null -eq $ManifestId -or $null -eq $ManifestVersion -or
+      $ManifestId.InnerText -ne "WixToolset.Bal.wixext" -or $ManifestVersion.InnerText -ne $WixVersion) {
+    throw "Unexpected WiX package identity or version."
+  }
+  # Use the exact standard path when it exists. Otherwise only accept a
+  # unique assembly of the expected name from this same verified package.
+  $ExtensionPath = Join-Path $Extracted "wixext5\WixToolset.Bal.wixext.dll"
+  if (-not (Test-Path -LiteralPath $ExtensionPath -PathType Leaf)) {
+    $MatchesInPackage = @(Get-ChildItem -LiteralPath $Extracted -Recurse -Force -File -Filter "WixToolset.Bal.wixext.dll")
+    if ($MatchesInPackage.Count -ne 1) {
+      Write-Host "Verified package contents (first 80 entries):"
+      Get-ChildItem -LiteralPath $Extracted -Recurse -Force -File | Select-Object -First 80 | ForEach-Object {
+        Write-Host ("  {0} ({1} bytes)" -f $_.FullName.Substring($Extracted.Length + 1), $_.Length)
+      }
+      throw "Verified WiX package does not contain exactly one required Bal extension assembly."
+    }
+    $ExtensionPath = $MatchesInPackage[0].FullName
+  }
+  return $ExtensionPath
+}
+
+if ($CheckBundleExtension) {
+  $Preflight = Join-Path $Out "bundle-preflight"
+  if (Test-Path -LiteralPath $Preflight) { Remove-Item -LiteralPath $Preflight -Recurse -Force }
+  New-Item -ItemType Directory -Force -Path $Preflight | Out-Null
+  try {
+    $Extension = Get-SaiVaBalExtension $Preflight
+    Write-Host "Verified WiX Bal extension assembly: $([IO.Path]::GetFileName($Extension))"
+  } finally {
+    Remove-Item -LiteralPath $Preflight -Recurse -Force
+  }
+  return
+}
+
 function Build-SaiVaBundle([string] $Msi, [string] $Tools) {
   # Build the offline EXE around the exact MSI, already signed when required.
   # The extension is pinned to the same WiX version; use a verified isolated package.
@@ -95,37 +156,7 @@ function Build-SaiVaBundle([string] $Msi, [string] $Tools) {
   $UnsignedBundle = Join-Path $BundleWork "bundle.exe"
   Push-Location $BundleWork
   try {
-    # Retrieve the entire pinned package (not WiX's partially populated
-    # extension cache). Verify the NuGet signature before extracting or loading DLLs.
-    $PackageId = "wixtoolset.bal.wixext"
-    $Package = Join-Path $BundleWork "$PackageId.$WixVersion.nupkg"
-    $PackageUrl = "https://api.nuget.org/v3-flatcontainer/$PackageId/$WixVersion/$PackageId.$WixVersion.nupkg"
-    if ($BundleExtensionPackage) {
-      if (-not [IO.Path]::IsPathFullyQualified($BundleExtensionPackage) -or
-          -not (Test-Path -LiteralPath $BundleExtensionPackage -PathType Leaf)) {
-        throw "A pre-provisioned Bal package must be an absolute package file."
-      }
-      Copy-Item -LiteralPath $BundleExtensionPackage -Destination $Package
-    } else {
-      Invoke-WebRequest -Uri $PackageUrl -OutFile $Package -TimeoutSec 120 -MaximumRetryCount 2 -RetryIntervalSec 3
-    }
-    & dotnet nuget verify $Package --all
-    if ($LASTEXITCODE -ne 0) { throw "Pinned WiX extension package signature verification failed." }
-    $Extracted = Join-Path $BundleWork "package"
-    [IO.Compression.ZipFile]::ExtractToDirectory($Package, $Extracted)
-    $Spec = @(Get-ChildItem -LiteralPath $Extracted -Filter "*.nuspec" -File)
-    if ($Spec.Count -ne 1) { throw "Expected one WiX extension package manifest." }
-    [xml] $PackageManifest = Get-Content -LiteralPath $Spec[0].FullName -Raw
-    $ManifestId = $PackageManifest.SelectSingleNode("//*[local-name()='metadata']/*[local-name()='id']")
-    $ManifestVersion = $PackageManifest.SelectSingleNode("//*[local-name()='metadata']/*[local-name()='version']")
-    if ($null -eq $ManifestId -or $null -eq $ManifestVersion -or
-        $ManifestId.InnerText -ne "WixToolset.Bal.wixext" -or $ManifestVersion.InnerText -ne $WixVersion) {
-      throw "Unexpected WiX package identity or version."
-    }
-    $ExtensionPath = Join-Path $Extracted "wixext5\WixToolset.Bal.wixext.dll"
-    if (-not (Test-Path -LiteralPath $ExtensionPath -PathType Leaf)) {
-      throw "Verified WiX package does not contain the required Bal extension assembly."
-    }
+    $ExtensionPath = Get-SaiVaBalExtension $BundleWork
     & $Wix build (Join-Path $Here "SaiVaBundle.wxs") -arch x64 -ext $ExtensionPath -d "Version=$Version" -d "MsiPath=$Msi" -o $UnsignedBundle
     if ($LASTEXITCODE -ne 0) { throw "WiX EXE bootstrapper build failed" }
     if ($Signing) {
