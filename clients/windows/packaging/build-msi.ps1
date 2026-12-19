@@ -26,7 +26,9 @@ param(
   [ValidatePattern('^[0-9a-fA-F]{40}$')] [string] $SigningThumbprint,
   [string] $SignToolPath,
   [switch] $RequireSigned,
-  [switch] $BuildExe
+  [switch] $BuildExe,
+  [switch] $BundleOnly,
+  [string] $BundleExtensionPackage
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,6 +39,8 @@ if ($PSBoundParameters.ContainsKey("PythonUrl") -ne $PSBoundParameters.ContainsK
 }
 if (([uri]$PythonUrl).Scheme -ne "https") { throw "Python archive URL must use HTTPS" }
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must be MAJOR.MINOR.PATCH" }
+if ($WixVersion -notmatch '^5\.\d+\.\d+$') { throw "The bundle requires a pinned WiX 5 version." }
+if ($BundleOnly -and -not $BuildExe) { throw "BundleOnly requires BuildExe." }
 
 $Signing = -not [string]::IsNullOrEmpty($SigningThumbprint)
 if ($Signing -ne (-not [string]::IsNullOrEmpty($SignToolPath))) {
@@ -78,6 +82,102 @@ $Here = $PSScriptRoot
 $Root = (Resolve-Path (Join-Path $Here "..\..\..")).Path
 $Out = Join-Path $Here "out"
 $Stage = Join-Path $Out "stage"
+
+function Build-SaiVaBundle([string] $Msi, [string] $Tools) {
+  # Build the offline EXE around the exact MSI, already signed when required.
+  # The extension is pinned to the same WiX version; use a verified isolated package.
+  $BundleWork = Join-Path $Out "bundle-work"
+  if (Test-Path -LiteralPath $BundleWork) { Remove-Item -LiteralPath $BundleWork -Recurse -Force }
+  New-Item -ItemType Directory -Force -Path $BundleWork | Out-Null
+  $Wix = Join-Path $Tools "wix.exe"
+  $Bundle = Join-Path $Out "SaiVaAI-$Version-x64.exe"
+  Remove-Item -LiteralPath $Bundle, "$Bundle.sha256" -Force -ErrorAction SilentlyContinue
+  $UnsignedBundle = Join-Path $BundleWork "bundle.exe"
+  Push-Location $BundleWork
+  try {
+    # Retrieve the entire pinned package (not WiX's partially populated
+    # extension cache). Verify the NuGet signature before extracting or loading DLLs.
+    $PackageId = "wixtoolset.bal.wixext"
+    $Package = Join-Path $BundleWork "$PackageId.$WixVersion.nupkg"
+    $PackageUrl = "https://api.nuget.org/v3-flatcontainer/$PackageId/$WixVersion/$PackageId.$WixVersion.nupkg"
+    if ($BundleExtensionPackage) {
+      if (-not [IO.Path]::IsPathFullyQualified($BundleExtensionPackage) -or
+          -not (Test-Path -LiteralPath $BundleExtensionPackage -PathType Leaf)) {
+        throw "A pre-provisioned Bal package must be an absolute package file."
+      }
+      Copy-Item -LiteralPath $BundleExtensionPackage -Destination $Package
+    } else {
+      Invoke-WebRequest -Uri $PackageUrl -OutFile $Package -TimeoutSec 120 -MaximumRetryCount 2 -RetryIntervalSec 3
+    }
+    & dotnet nuget verify $Package --all
+    if ($LASTEXITCODE -ne 0) { throw "Pinned WiX extension package signature verification failed." }
+    $Extracted = Join-Path $BundleWork "package"
+    [IO.Compression.ZipFile]::ExtractToDirectory($Package, $Extracted)
+    $Spec = @(Get-ChildItem -LiteralPath $Extracted -Filter "*.nuspec" -File)
+    if ($Spec.Count -ne 1) { throw "Expected one WiX extension package manifest." }
+    [xml] $PackageManifest = Get-Content -LiteralPath $Spec[0].FullName -Raw
+    $ManifestId = $PackageManifest.SelectSingleNode("//*[local-name()='metadata']/*[local-name()='id']")
+    $ManifestVersion = $PackageManifest.SelectSingleNode("//*[local-name()='metadata']/*[local-name()='version']")
+    if ($null -eq $ManifestId -or $null -eq $ManifestVersion -or
+        $ManifestId.InnerText -ne "WixToolset.Bal.wixext" -or $ManifestVersion.InnerText -ne $WixVersion) {
+      throw "Unexpected WiX package identity or version."
+    }
+    $ExtensionPath = Join-Path $Extracted "wixext5\WixToolset.Bal.wixext.dll"
+    if (-not (Test-Path -LiteralPath $ExtensionPath -PathType Leaf)) {
+      throw "Verified WiX package does not contain the required Bal extension assembly."
+    }
+    & $Wix build (Join-Path $Here "SaiVaBundle.wxs") -arch x64 -ext $ExtensionPath -d "Version=$Version" -d "MsiPath=$Msi" -o $UnsignedBundle
+    if ($LASTEXITCODE -ne 0) { throw "WiX EXE bootstrapper build failed" }
+    if ($Signing) {
+      # Burn caches the engine for repair/uninstall. Sign that engine before
+      # reattaching it, then sign and verify the complete embedded bundle.
+      $Engine = Join-Path $BundleWork "burn-engine.exe"
+      & $Wix burn detach $UnsignedBundle -engine $Engine
+      if ($LASTEXITCODE -ne 0) { throw "Cannot detach the Burn engine" }
+      Sign-SaiVaArtifact $Engine
+      & $Wix burn reattach $UnsignedBundle -engine $Engine -o $Bundle
+      if ($LASTEXITCODE -ne 0) { throw "Cannot reattach the signed Burn engine" }
+      Sign-SaiVaArtifact $Bundle
+    } else {
+      Copy-Item -LiteralPath $UnsignedBundle -Destination $Bundle -Force
+    }
+    $BundleHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Bundle).Hash
+    "{0}  {1}" -f $BundleHash.ToLowerInvariant(), [IO.Path]::GetFileName($Bundle) | Set-Content "$Bundle.sha256" -Encoding ascii
+    Write-Host "Built offline EXE installer: $Bundle"
+    Write-Host "sha256 $BundleHash"
+  } finally {
+    Pop-Location
+    Remove-Item -LiteralPath $BundleWork -Recurse -Force
+  }
+}
+
+if ($BundleOnly) {
+  # Reuse the already accepted canonical MSI in the same CI job. A bundle
+  # failure must not invalidate the independently verified MSI artifact.
+  $Msi = Join-Path $Out "SaiVaAI-$Version-x64.msi"
+  $Checksum = "$Msi.sha256"
+  if (-not (Test-Path -LiteralPath $Msi -PathType Leaf) -or -not (Test-Path -LiteralPath $Checksum -PathType Leaf)) {
+    throw "Build and verify the canonical MSI before building its EXE."
+  }
+  $Expected = ((Get-Content -LiteralPath $Checksum -Raw).Trim() -split '\s+')[0]
+  if ($Expected -notmatch '^[0-9a-fA-F]{64}$' -or (Get-FileHash -Algorithm SHA256 -LiteralPath $Msi).Hash -ne $Expected) {
+    throw "Canonical MSI checksum mismatch."
+  }
+  if ($Signing) {
+    $Signature = Get-AuthenticodeSignature -LiteralPath $Msi
+    if ($Signature.Status -ne "Valid" -or $null -eq $Signature.SignerCertificate -or
+        $Signature.SignerCertificate.Thumbprint -ne $SigningThumbprint -or $null -eq $Signature.TimeStamperCertificate) {
+      throw "Canonical MSI lacks the expected timestamped signature."
+    }
+  }
+  $Tools = Join-Path $Out "tools"
+  if (-not (Test-Path -LiteralPath (Join-Path $Tools "wix.exe") -PathType Leaf)) {
+    dotnet tool install --tool-path $Tools wix --version $WixVersion
+    if ($LASTEXITCODE -ne 0) { throw "cannot install WiX $WixVersion" }
+  }
+  Build-SaiVaBundle $Msi $Tools
+  return
+}
 
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "bin"), (Join-Path $Stage "brain") | Out-Null
@@ -184,50 +284,5 @@ if ($Signing) {
 } else {
   Write-Host "Unsigned developer preview. Not published."
 }
-if ($BuildExe) {
-  # Build the offline EXE around the exact MSI, already signed when required.
-  # The extension is pinned to the same WiX version; use an isolated local cache.
-  $BundleWork = Join-Path $Out "bundle-work"
-  if (Test-Path -LiteralPath $BundleWork) { Remove-Item -LiteralPath $BundleWork -Recurse -Force }
-  New-Item -ItemType Directory -Force -Path $BundleWork | Out-Null
-  $Wix = Join-Path $Tools "wix.exe"
-  $Extension = "WixToolset.Bal.wixext/$WixVersion"
-  $Bundle = Join-Path $Out "SaiVaAI-$Version-x64.exe"
-  Remove-Item -LiteralPath $Bundle, "$Bundle.sha256" -Force -ErrorAction SilentlyContinue
-  $UnsignedBundle = Join-Path $BundleWork "bundle.exe"
-  Push-Location $BundleWork
-  try {
-    # Declare the public package source in the isolated build directory. WiX
-    # v5 resolves an explicit extension reference as package-id/version, using
-    # its own cache layout; do not guess that layout or select an unpinned DLL.
-    $NuGetConfig = '<configuration><packageSources><clear/><add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3"/></packageSources></configuration>'
-    Set-Content -LiteralPath (Join-Path $BundleWork "NuGet.Config") -Value $NuGetConfig -Encoding utf8
-    & $Wix extension add $Extension
-    if ($LASTEXITCODE -ne 0) { throw "Cannot install pinned WiX bundle extension" }
-    & $Wix extension list $Extension
-    if ($LASTEXITCODE -ne 0) { throw "Cannot inspect pinned WiX bundle extension" }
-    & $Wix build (Join-Path $Here "SaiVaBundle.wxs") -arch x64 -ext $Extension -d "Version=$Version" -d "MsiPath=$Msi" -o $UnsignedBundle
-    if ($LASTEXITCODE -ne 0) { throw "WiX EXE bootstrapper build failed" }
-    if ($Signing) {
-      # Burn caches the engine for repair/uninstall. Sign that engine before
-      # reattaching it, then sign and verify the complete embedded bundle.
-      $Engine = Join-Path $BundleWork "burn-engine.exe"
-      & $Wix burn detach $UnsignedBundle -engine $Engine
-      if ($LASTEXITCODE -ne 0) { throw "Cannot detach the Burn engine" }
-      Sign-SaiVaArtifact $Engine
-      & $Wix burn reattach $UnsignedBundle -engine $Engine -o $Bundle
-      if ($LASTEXITCODE -ne 0) { throw "Cannot reattach the signed Burn engine" }
-      Sign-SaiVaArtifact $Bundle
-    } else {
-      Copy-Item -LiteralPath $UnsignedBundle -Destination $Bundle -Force
-    }
-    $BundleHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Bundle).Hash
-    "{0}  {1}" -f $BundleHash.ToLowerInvariant(), [IO.Path]::GetFileName($Bundle) | Set-Content "$Bundle.sha256" -Encoding ascii
-    Write-Host "Built offline EXE installer: $Bundle"
-    Write-Host "sha256 $BundleHash"
-  } finally {
-    Pop-Location
-    Remove-Item -LiteralPath $BundleWork -Recurse -Force
-  }
-}
+if ($BuildExe) { Build-SaiVaBundle $Msi $Tools }
 Write-Host "Install for a test with: msiexec /i `"$Msi`""

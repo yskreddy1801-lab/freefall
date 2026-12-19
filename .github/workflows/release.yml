@@ -160,6 +160,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           SIGNING_THUMBPRINT: ${{ vars.SAIVA_SIGNING_THUMBPRINT }}
           SIGNTOOL_PATH: ${{ vars.SAIVA_SIGNTOOL_PATH }}
+          BAL_PACKAGE_PATH: ${{ vars.SAIVA_BAL_PACKAGE_PATH }}
         run: |
           if ($env:TAG -notmatch '^v(\d+\.\d+\.\d+)$') { throw "tag must be vMAJOR.MINOR.PATCH" }
           $version = $Matches[1]
@@ -178,6 +179,7 @@ jobs:
             $build.PythonUrl = $env:PY_URL
             $build.PythonSha256 = $env:PY_SHA256
           }
+          if ($env:BAL_PACKAGE_PATH) { $build.BundleExtensionPackage = $env:BAL_PACKAGE_PATH }
           & clients/windows/packaging/build-msi.ps1 @build
           $msi = "clients/windows/packaging/out/SaiVaAI-$version-x64.msi"
           $bundle = "clients/windows/packaging/out/SaiVaAI-$version-x64.exe"

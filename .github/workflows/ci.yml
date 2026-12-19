@@ -374,9 +374,9 @@ jobs:
           } catch {
             if ($_.Exception.Message -ne "A production build requires signing. Provision a protected code-signing key first.") { throw }
           }
-      - name: Build the pinned MSI and offline EXE
+      - name: Build the pinned MSI
         shell: pwsh
-        run: clients/windows/packaging/build-msi.ps1 -BuildExe
+        run: clients/windows/packaging/build-msi.ps1
       - name: Verify install, launcher and uninstall
         shell: pwsh
         run: clients/windows/packaging/test-msi.ps1 -Msi (Resolve-Path clients/windows/packaging/out/SaiVaAI-0.2.3-x64.msi).Path -TestSpeechInference
@@ -388,6 +388,9 @@ jobs:
             clients/windows/packaging/out/SaiVaAI-0.2.3-x64.msi.sha256
           if-no-files-found: error
           retention-days: 7
+      - name: Build offline EXE from the exact accepted MSI
+        shell: pwsh
+        run: clients/windows/packaging/build-msi.ps1 -BuildExe -BundleOnly
       - name: Verify offline EXE install, launcher and uninstall
         shell: pwsh
         run: clients/windows/packaging/test-bundle.ps1 -Bundle (Resolve-Path clients/windows/packaging/out/SaiVaAI-0.2.3-x64.exe).Path
