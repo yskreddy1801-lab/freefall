@@ -52,9 +52,7 @@ pub fn ink_prefix(points: &[[i32; 2]], step: u32, steps: u32) -> Result<Vec<[i32
     {
         return Err("invalid Guide ink animation".into());
     }
-    let length = |pair: &[[i32; 2]]| {
-        f64::from(pair[1][0] - pair[0][0]).hypot(f64::from(pair[1][1] - pair[0][1]))
-    };
+    let length = |pair: &[[i32; 2]]| f64::from(pair[1][0] - pair[0][0]).hypot(f64::from(pair[1][1] - pair[0][1]));
     let total: f64 = points.windows(2).map(length).sum();
     if total == 0.0 {
         return Err("empty Guide ink animation".into());

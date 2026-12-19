@@ -2,13 +2,14 @@
 //! No model text, capture pixels or input ownership.
 use windows::Win32::Foundation::{COLORREF, HWND};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HGDIOBJ, HRGN, RGN_DIFF, SetWindowRgn,
+    CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HGDIOBJ, HRGN, RGN_DIFF,
+    SetWindowRgn,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GetSystemMetrics, LWA_ALPHA, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNOACTIVATE,
     SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
-    SetWindowPos, SetWindowTextW, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WINDOW_STYLE, WS_BORDER, WS_CHILD,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    SetWindowPos, SetWindowTextW, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WINDOW_STYLE, WS_BORDER, WS_CHILD, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{PCWSTR, w};
 
@@ -21,6 +22,7 @@ pub enum CompanionState {
     Active,
     LocalListening,
     Live,
+    BackgroundVoice,
     Speaking,
     Working,
     AwaitingApproval,
@@ -35,6 +37,7 @@ impl CompanionState {
             Self::Active => "SaiVa AI | Session active",
             Self::LocalListening => "SaiVa AI | Listening locally",
             Self::Live => "SaiVa AI | Live voice session",
+            Self::BackgroundVoice => "SaiVa AI | Background mic on",
             Self::Speaking => "SaiVa AI | Speaking",
             Self::Working => "SaiVa AI | Working",
             Self::AwaitingApproval => "SaiVa AI | Approval needed",
@@ -53,7 +56,10 @@ struct Expression {
 fn expression(state: CompanionState, tick: u8) -> Expression {
     let mouth = match state {
         CompanionState::Speaking => 2 + i32::from(tick % 4),
-        CompanionState::LocalListening | CompanionState::Live | CompanionState::AwaitingApproval => 5,
+        CompanionState::LocalListening
+        | CompanionState::Live
+        | CompanionState::BackgroundVoice
+        | CompanionState::AwaitingApproval => 5,
         CompanionState::Working => 1,
         _ => 2,
     };
@@ -294,8 +300,14 @@ mod tests {
 
     #[test]
     fn expressions_are_local_bounded_and_animated() {
-        assert_ne!(expression(CompanionState::Speaking, 0), expression(CompanionState::Speaking, 3));
-        assert_ne!(expression(CompanionState::Active, 14), expression(CompanionState::Active, 15));
+        assert_ne!(
+            expression(CompanionState::Speaking, 0),
+            expression(CompanionState::Speaking, 3)
+        );
+        assert_ne!(
+            expression(CompanionState::Active, 14),
+            expression(CompanionState::Active, 15)
+        );
         for tick in 0..=u8::MAX {
             let frame = expression(CompanionState::Speaking, tick);
             assert!((2..=5).contains(&frame.mouth));
