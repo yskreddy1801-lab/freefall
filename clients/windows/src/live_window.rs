@@ -12,6 +12,110 @@ use crate::audio::AudioConsent;
 
 const UI_LEASE: Duration = Duration::from_millis(750);
 
+const VOICE_TASK_EXPIRY: Duration = Duration::from_secs(90);
+const VOICE_TASK_CLEANUP: Duration = Duration::from_secs(10);
+
+/// One explicit opt-in permits at most one new, matching final user utterance.
+/// The actual task is submitted only after the Live worker has been joined.
+#[derive(Default)]
+pub struct VoiceTask {
+    state: VoiceTaskState,
+}
+
+#[derive(Default)]
+enum VoiceTaskState {
+    #[default]
+    Idle,
+    Armed(Instant),
+    Closing { text: String, deadline: Instant },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum VoiceTaskStep {
+    None,
+    StopLive,
+    Submit(String),
+    Cancel,
+}
+
+fn spoken_command(text: &str) -> Option<String> {
+    if text.len() > 2048 || text.chars().any(char::is_control) {
+        return None;
+    }
+    let mut words = text.split_whitespace();
+    if !words.next()?.trim_end_matches(',').eq_ignore_ascii_case("saiva")
+        || !words.next()?.trim_end_matches(':').eq_ignore_ascii_case("execute")
+    {
+        return None;
+    }
+    let command = words.collect::<Vec<_>>().join(" ");
+    (!command.is_empty()).then_some(command)
+}
+
+impl VoiceTask {
+    pub fn arm(&mut self, now: Instant) {
+        self.state = VoiceTaskState::Armed(now + VOICE_TASK_EXPIRY);
+    }
+
+    pub fn cancel(&mut self) {
+        self.state = VoiceTaskState::Idle;
+    }
+
+    pub fn active(&self) -> bool {
+        !matches!(self.state, VoiceTaskState::Idle)
+    }
+
+    pub fn tick(
+        &mut self,
+        now: Instant,
+        ready: bool,
+        live_busy: bool,
+        final_user_text: Option<&str>,
+        joined_after_stop: bool,
+    ) -> VoiceTaskStep {
+        if !self.active() {
+            return VoiceTaskStep::None;
+        }
+        if !ready {
+            self.cancel();
+            return VoiceTaskStep::Cancel;
+        }
+        match &self.state {
+            VoiceTaskState::Idle => VoiceTaskStep::None,
+            VoiceTaskState::Armed(deadline) if now >= *deadline || !live_busy => {
+                self.cancel();
+                VoiceTaskStep::Cancel
+            }
+            VoiceTaskState::Armed(_) => {
+                if let Some(text) = final_user_text.and_then(spoken_command) {
+                    self.state = VoiceTaskState::Closing {
+                        text,
+                        deadline: now + VOICE_TASK_CLEANUP,
+                    };
+                    VoiceTaskStep::StopLive
+                } else {
+                    VoiceTaskStep::None
+                }
+            }
+            VoiceTaskState::Closing { deadline, .. } if now >= *deadline => {
+                self.cancel();
+                VoiceTaskStep::Cancel
+            }
+            VoiceTaskState::Closing { .. } if live_busy => VoiceTaskStep::None,
+            VoiceTaskState::Closing { .. } => {
+                let VoiceTaskState::Closing { text, .. } = std::mem::take(&mut self.state) else {
+                    unreachable!()
+                };
+                if joined_after_stop {
+                    VoiceTaskStep::Submit(text)
+                } else {
+                    VoiceTaskStep::Cancel
+                }
+            }
+        }
+    }
+}
+
 struct Lease {
     stop: AtomicBool,
     last_poll: Mutex<Instant>,
@@ -58,6 +162,7 @@ pub struct LiveWindow {
     pub status: String,
     pub transcript: String,
     spoken_request: Option<String>,
+    joined_after_stop: bool,
 }
 
 impl Default for LiveWindow {
@@ -67,6 +172,7 @@ impl Default for LiveWindow {
             status: "Idle. No microphone or speaker is open.".into(),
             transcript: String::new(),
             spoken_request: None,
+            joined_after_stop: false,
         }
     }
 }
@@ -91,6 +197,7 @@ impl LiveWindow {
         }
         self.transcript.clear();
         self.spoken_request = None;
+        self.joined_after_stop = false;
         let lease = Arc::new(Lease::new());
         let token = lease.clone();
         let thread = thread::Builder::new()
@@ -172,6 +279,10 @@ impl LiveWindow {
         self.spoken_request.as_deref()
     }
 
+    pub fn joined_after_stop(&self) -> bool {
+        self.joined_after_stop
+    }
+
     pub fn stop(&mut self) {
         self.transcript.clear();
         self.spoken_request = None;
@@ -199,6 +310,7 @@ impl LiveWindow {
         }
         let job = self.job.take().expect("finished Live worker");
         let result = job.thread.join();
+        self.joined_after_stop = cancelled && result.is_ok();
         self.spoken_request = None;
         if cancelled || !matches!(&result, Ok(Ok(_))) {
             self.transcript.clear();
@@ -260,5 +372,110 @@ mod tests {
         *lease.last_poll.lock().unwrap() = Instant::now() - UI_LEASE;
         assert!(lease.cancelled(true));
         assert!(lease.cancelled(false));
+    }
+
+    #[test]
+    fn voice_task_requires_explicit_arm_and_final_wake_phrase_once() {
+        let now = Instant::now();
+        let mut task = VoiceTask::default();
+        assert_eq!(
+            task.tick(now, true, true, Some("SaiVa execute type hello"), false),
+            VoiceTaskStep::None
+        );
+        task.arm(now);
+        for text in [None, Some("please type hello"), Some("SaiVa execute"), Some("SaiVa execute\nhello")] {
+            assert_eq!(task.tick(now, true, true, text, false), VoiceTaskStep::None);
+        }
+        assert_eq!(
+            task.tick(now, true, true, Some("SaiVa, execute: type hello"), false),
+            VoiceTaskStep::StopLive
+        );
+        assert_eq!(
+            task.tick(now, true, true, Some("SaiVa execute type something else"), false),
+            VoiceTaskStep::None
+        );
+        assert_eq!(
+            task.tick(now, true, false, None, true),
+            VoiceTaskStep::Submit("type hello".into())
+        );
+        assert!(!task.active());
+        assert_eq!(
+            task.tick(now, true, false, Some("SaiVa execute type hello"), true),
+            VoiceTaskStep::None
+        );
+    }
+
+    #[test]
+    fn voice_task_cancellation_expiry_and_failed_join_prevent_dispatch() {
+        let now = Instant::now();
+        let mut task = VoiceTask::default();
+        task.arm(now);
+        assert_eq!(
+            task.tick(now + VOICE_TASK_EXPIRY, true, true, Some("SaiVa execute click"), false),
+            VoiceTaskStep::Cancel
+        );
+        task.arm(now);
+        assert_eq!(
+            task.tick(now, false, true, Some("SaiVa execute click"), false),
+            VoiceTaskStep::Cancel
+        );
+        task.arm(now);
+        assert_eq!(
+            task.tick(now, true, false, Some("SaiVa execute click"), true),
+            VoiceTaskStep::Cancel
+        );
+        task.arm(now);
+        assert_eq!(
+            task.tick(now, true, true, Some("SaiVa execute click"), false),
+            VoiceTaskStep::StopLive
+        );
+        assert_eq!(task.tick(now, true, false, None, false), VoiceTaskStep::Cancel);
+        task.arm(now);
+        task.tick(now, true, true, Some("SaiVa execute click"), false);
+        assert_eq!(
+            task.tick(now + VOICE_TASK_CLEANUP, true, false, None, true),
+            VoiceTaskStep::Cancel
+        );
+        task.arm(now);
+        task.tick(now, true, true, Some("SaiVa execute click"), false);
+        task.cancel();
+        assert_eq!(task.tick(now, true, false, None, true), VoiceTaskStep::None);
+    }
+
+    #[test]
+    fn spoken_task_waits_for_owned_live_worker_join() {
+        let mut w = LiveWindow::default();
+        let mut task = VoiceTask::default();
+        let now = Instant::now();
+        task.arm(now);
+        w.start_with(AudioConsent::Approved, AudioConsent::Approved, |lease| {
+            *lease.transcript.lock().unwrap() = ("SaiVa execute type hello".into(), "ignored".into(), true);
+            while !lease.cancelled(false) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err("expected cancelled Live session".into())
+        })
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while w.spoken_request().is_none() {
+            w.poll();
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(
+            task.tick(Instant::now(), true, w.is_busy(), w.spoken_request(), w.joined_after_stop()),
+            VoiceTaskStep::StopLive
+        );
+        w.stop();
+        assert_eq!(
+            task.tick(Instant::now(), true, w.is_busy(), w.spoken_request(), w.joined_after_stop()),
+            VoiceTaskStep::None
+        );
+        finish(&mut w);
+        assert!(w.joined_after_stop());
+        assert_eq!(
+            task.tick(Instant::now(), true, w.is_busy(), w.spoken_request(), w.joined_after_stop()),
+            VoiceTaskStep::Submit("type hello".into())
+        );
     }
 }

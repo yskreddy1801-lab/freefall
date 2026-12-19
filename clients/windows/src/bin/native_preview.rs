@@ -87,7 +87,7 @@ mod app {
     use freefall_windows::desktop_preview::{Phase, Preview};
     use freefall_windows::desktop_provider::PreparedProvider;
     use freefall_windows::desktop_session::CaptureDecision;
-    use freefall_windows::live_window::LiveWindow;
+    use freefall_windows::live_window::{LiveWindow, VoiceTask, VoiceTaskStep};
     use freefall_windows::private_apps::{self, PrivateApp};
     use freefall_windows::voice_preview::{AutoNarration, VoicePreview, approved_text};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -133,6 +133,7 @@ mod app {
     const LIVE_STOP: i32 = 122;
     const LIVE_STAGE: i32 = 123;
     const LIVE_TEXT: i32 = 124;
+    const LIVE_TASK_START: i32 = 125;
     const HOTKEY_ID: i32 = 900;
 
     #[derive(Default)]
@@ -142,6 +143,7 @@ mod app {
         auto_voice: AutoNarration,
         speech: SpeechPreview,
         live: LiveWindow,
+        voice_task: VoiceTask,
         closing: bool,
         offline_python: Option<PathBuf>,
         capture: bool,
@@ -318,14 +320,20 @@ mod app {
                 && ui.preview.phase == Phase::Ready
                 && !ui.preview.busy;
             (
-                ready && !busy && !ui.voice.is_busy() && !ui.speech.is_busy() && ui.ptt_until.is_none(),
-                busy,
-                ready && busy && ui.live.spoken_request().is_some(),
+                ready
+                    && !busy
+                    && !ui.voice_task.active()
+                    && !ui.voice.is_busy()
+                    && !ui.speech.is_busy()
+                    && ui.ptt_until.is_none(),
+                busy || ui.voice_task.active(),
+                ready && busy && !ui.voice_task.active() && ui.live.spoken_request().is_some(),
                 format!("{}\r\n{}", ui.live.status, ui.live.transcript),
             )
         });
         enable(hwnd, LIVE_MODEL, live_state.0);
         enable(hwnd, LIVE_START, live_state.0);
+        enable(hwnd, LIVE_TASK_START, live_state.0);
         enable(hwnd, LIVE_STOP, live_state.1);
         enable(hwnd, LIVE_STAGE, live_state.2);
         set_text(hwnd, LIVE_TEXT, &live_state.3);
@@ -513,9 +521,15 @@ mod app {
         Ok(())
     }
 
-    fn start_live_task_voice(hwnd: HWND) -> Result<(), String> {
+    fn start_live_task_voice(hwnd: HWND, execute: bool) -> Result<(), String> {
         let model = read_field(hwnd, LIVE_MODEL, 256)?;
         let provider = PreparedProvider::from_live_windows_vault(model.trim())?;
+        let purpose = if execute {
+            "Speak one command starting with SaiVa execute. The first matching final user transcript is submitted to the already approved Background task after Live closes. Misrecognition or nearby voices can trigger a task; use headphones and a quiet room. Sensitive actions still require approval. Stop Live cancels the command before submission. Authorization expires after 90 seconds."
+        } else {
+            "Live voice is audio-only here. Its final user transcript can be staged in the task box for review. No automatic computer action is executed. Stop Live or Stop session revokes microphone access."
+        };
+        let disclosure = format!("{}\r\n{purpose}", provider.live_disclosure()?);
         let python = UI.with_borrow_mut(|ui| {
             if !ui.background
                 || !ui.vault
@@ -524,6 +538,7 @@ mod app {
                 || ui.preview.phase != Phase::Ready
                 || ui.preview.busy
                 || ui.live.is_busy()
+                || ui.voice_task.active()
                 || ui.voice.is_busy()
                 || ui.speech.is_busy()
                 || ui.ptt_until.is_some()
@@ -535,10 +550,6 @@ mod app {
             Ok(path)
         })?;
         render(hwnd);
-        let disclosure = format!(
-            "{}\r\nLive voice is audio-only here. Its final user transcript can be staged in the task box for review. No automatic computer action is executed. Stop Live or Stop session revokes microphone access.",
-            provider.live_disclosure()?
-        );
         let wide: Vec<u16> = disclosure.encode_utf16().chain(Some(0)).collect();
         // SAFETY: owned default-No approval; no device opens on denial.
         let approved = unsafe {
@@ -560,6 +571,10 @@ mod app {
                     AudioConsent::Approved,
                     CaptureDecision::Denied,
                 )?;
+                if execute {
+                    ui.voice_task.arm(Instant::now());
+                    ui.preview.status = "Voice task armed. Say SaiVa execute followed by one task.".into();
+                }
             }
             Ok(())
         })
@@ -567,7 +582,12 @@ mod app {
 
     fn stage_live_task(hwnd: HWND) -> Result<(), String> {
         let draft = UI.with_borrow_mut(|ui| {
-            if ui.closing || ui.prompting || ui.preview.phase != Phase::Ready || ui.preview.busy {
+            if ui.closing
+                || ui.prompting
+                || ui.voice_task.active()
+                || ui.preview.phase != Phase::Ready
+                || ui.preview.busy
+            {
                 return Err("Background task unavailable".to_owned());
             }
             let text = ui
@@ -878,6 +898,7 @@ mod app {
                 UI.with_borrow_mut(|ui| {
                     ui.voice.stop();
                     ui.speech.stop();
+                    ui.voice_task.cancel();
                     ui.live.stop();
                     ui.preview.stop();
                 });
@@ -889,9 +910,13 @@ mod app {
             }
             SPEAK => speak_response(hwnd),
             AUTO_VOICE => toggle_auto_voice(hwnd),
-            LIVE_START => start_live_task_voice(hwnd),
+            LIVE_START => start_live_task_voice(hwnd, false),
+            LIVE_TASK_START => start_live_task_voice(hwnd, true),
             LIVE_STOP => {
-                UI.with_borrow_mut(|ui| ui.live.stop());
+                UI.with_borrow_mut(|ui| {
+                    ui.voice_task.cancel();
+                    ui.live.stop();
+                });
                 Ok(())
             }
             LIVE_STAGE => stage_live_task(hwnd),
@@ -954,9 +979,43 @@ mod app {
                         ui.auto_voice.set(false, ui.preview.reply_revision);
                         ui.voice.stop();
                         ui.speech.stop();
+                        ui.voice_task.cancel();
                         ui.live.stop();
                     }
                     ui.live.poll();
+                    let voice_ready = ui.background
+                        && ui.vault
+                        && !ui.closing
+                        && !ui.prompting
+                        && ui.preview.phase == Phase::Ready
+                        && !ui.preview.busy
+                        && !ui.voice.is_busy()
+                        && !ui.speech.is_busy()
+                        && ui.ptt_until.is_none();
+                    match ui.voice_task.tick(
+                        Instant::now(),
+                        voice_ready,
+                        ui.live.is_busy(),
+                        ui.live.spoken_request(),
+                        ui.live.joined_after_stop(),
+                    ) {
+                        VoiceTaskStep::None => {}
+                        VoiceTaskStep::StopLive => {
+                            ui.live.stop();
+                            ui.preview.status = "Voice command accepted. Closing Live before dispatch.".into();
+                        }
+                        VoiceTaskStep::Submit(text) => {
+                            if let Err(error) = ui.preview.submit(text) {
+                                ui.preview.status = error;
+                            }
+                        }
+                        VoiceTaskStep::Cancel => {
+                            ui.live.stop();
+                            if ui.preview.phase == Phase::Ready && !ui.preview.busy {
+                                ui.preview.status = "Voice task cancelled; nothing submitted.".into();
+                            }
+                        }
+                    }
                     let transcribing = ui.speech.phase == SpeechPhase::Transcribing;
                     ui.speech.poll();
                     let draft = if transcribing && ui.speech.phase == SpeechPhase::Recorded {
@@ -1018,6 +1077,7 @@ mod app {
                     ui.closing = true;
                     ui.voice.stop();
                     ui.speech.stop();
+                    ui.voice_task.cancel();
                     ui.live.stop();
                     ui.preview.stop();
                     !ui.prompting
@@ -1041,6 +1101,7 @@ mod app {
                 UI.with_borrow_mut(|ui| {
                     ui.voice.stop();
                     ui.speech.stop();
+                    ui.voice_task.cancel();
                     ui.live.stop();
                     ui.preview.stop();
                 });
@@ -1389,7 +1450,15 @@ mod app {
                     w!("Start Live voice"),
                     WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                     LIVE_START,
-                    [24, 732, 190, 32],
+                    [24, 732, 150, 32],
+                )?;
+                child(
+                    hwnd,
+                    w!("BUTTON"),
+                    w!("Speak task"),
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                    LIVE_TASK_START,
+                    [186, 732, 144, 32],
                 )?;
                 child(
                     hwnd,
@@ -1397,7 +1466,7 @@ mod app {
                     w!("Stop Live"),
                     WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                     LIVE_STOP,
-                    [226, 732, 190, 32],
+                    [342, 732, 122, 32],
                 )?;
                 child(
                     hwnd,
@@ -1405,7 +1474,7 @@ mod app {
                     w!("Use spoken request"),
                     WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                     LIVE_STAGE,
-                    [428, 732, 242, 32],
+                    [476, 732, 194, 32],
                 )?;
                 child(
                     hwnd,
@@ -1430,6 +1499,9 @@ mod app {
                     let error = windows::core::Error::from_thread();
                     UI.with_borrow_mut(|ui| {
                         ui.voice.stop();
+                        ui.speech.stop();
+                        ui.voice_task.cancel();
+                        ui.live.stop();
                         ui.preview.stop();
                     });
                     return Err(error);

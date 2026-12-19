@@ -2,11 +2,21 @@
 # capture are opened. Exercise the actual installed application and remove it.
 param(
   [Parameter(Mandatory = $true)] [string] $Msi,
-  [switch] $TestSpeechInference
+  [switch] $TestSpeechInference,
+  [ValidatePattern('^[0-9a-fA-F]{40}$')] [string] $SigningThumbprint
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $Msi = (Resolve-Path -LiteralPath $Msi).Path
+function Assert-SignedArtifact([string] $Path) {
+  if ([string]::IsNullOrEmpty($SigningThumbprint)) { return }
+  $Signature = Get-AuthenticodeSignature -LiteralPath $Path
+  if ($Signature.Status -ne "Valid" -or $null -eq $Signature.SignerCertificate -or
+      $Signature.SignerCertificate.Thumbprint -ne $SigningThumbprint -or $null -eq $Signature.TimeStamperCertificate) {
+    throw "Missing or invalid expected timestamped signature: $Path"
+  }
+}
+Assert-SignedArtifact $Msi
 $Root = Join-Path $env:ProgramFiles "SaiVa AI"
 $Shortcut = Join-Path ([Environment]::GetFolderPath("CommonPrograms")) "SaiVa AI\SaiVa AI.lnk"
 $SpeechShortcut = Join-Path ([Environment]::GetFolderPath("CommonPrograms")) "SaiVa AI\SaiVa AI Speech Setup.lnk"
@@ -25,7 +35,9 @@ try {
   $InstallAttempted = $true
   Invoke-Msi "/i" (Join-Path $LogDirectory "install.log")
   foreach ($Name in @("freefall-windows", "freefall-native-preview", "freefall-audio-preview", "freefall-live-preview", "freefall-live-window", "SaiVaAI", "SaiVaAI-mcp")) {
-    if (-not (Test-Path -LiteralPath (Join-Path $Root "bin\$Name.exe") -PathType Leaf)) { throw "Installed binary missing: $Name" }
+    $Binary = Join-Path $Root "bin\$Name.exe"
+    if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) { throw "Installed binary missing: $Name" }
+    Assert-SignedArtifact $Binary
   }
   $Python = Join-Path $Root "brain\python\python.exe"
   & $Python -I -B -c "import freefall, freefall.desktop_cloud, freefall.desktop_live_cloud, sys; assert sys.version_info[:2] == (3, 12)"

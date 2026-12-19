@@ -365,6 +365,15 @@ jobs:
             [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
             if ($errors.Count) { throw "Invalid PowerShell in $($_.Name): $($errors -join '; ')" }
           }
+      - name: Verify production signing fails closed
+        shell: pwsh
+        run: |
+          try {
+            & clients/windows/packaging/build-msi.ps1 -RequireSigned
+            throw "Unsigned release was accepted"
+          } catch {
+            if ($_.Exception.Message -ne "A production build requires signing. Provision a protected code-signing key first.") { throw }
+          }
       - name: Build the pinned MSI
         shell: pwsh
         run: clients/windows/packaging/build-msi.ps1

@@ -10,8 +10,9 @@
      dependencies, wheels only (pip --only-binary=:all:).
   4. WiX Toolset 5 (pinned) builds out\SaiVaAI-<version>-x64.msi.
 
-  It builds a file. It does not sign, upload or publish anything.
-  Not run on a real machine yet (see ..\README.md).
+  Default builds are unsigned developer previews. An explicitly supplied
+  Windows SDK SignTool and protected certificate-store identity can sign the
+  first-party native binaries and MSI. This script never uploads or publishes.
 
 .EXAMPLE
   pwsh clients/windows/packaging/build-msi.ps1 -PythonUrl <archive URL> -PythonSha256 <hex>
@@ -21,7 +22,10 @@ param(
   [string] $PythonUrl = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only.tar.gz",
   [ValidatePattern('^[0-9a-fA-F]{64}$')] [string] $PythonSha256 = "b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81",
   [string] $Version = "0.2.3",
-  [string] $WixVersion = "5.0.2"
+  [string] $WixVersion = "5.0.2",
+  [ValidatePattern('^[0-9a-fA-F]{40}$')] [string] $SigningThumbprint,
+  [string] $SignToolPath,
+  [switch] $RequireSigned
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,6 +35,43 @@ if ($PSBoundParameters.ContainsKey("PythonUrl") -ne $PSBoundParameters.ContainsK
   throw "Override both the Python URL and SHA-256 together, or use the pinned defaults."
 }
 if (([uri]$PythonUrl).Scheme -ne "https") { throw "Python archive URL must use HTTPS" }
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must be MAJOR.MINOR.PATCH" }
+
+$Signing = -not [string]::IsNullOrEmpty($SigningThumbprint)
+if ($Signing -ne (-not [string]::IsNullOrEmpty($SignToolPath))) {
+  throw "Signing requires both the certificate thumbprint and the absolute Windows SDK SignTool path."
+}
+if ($RequireSigned -and -not $Signing) {
+  throw "A production build requires signing. Provision a protected code-signing key first."
+}
+if ($Signing) {
+  if (-not [IO.Path]::IsPathFullyQualified($SignToolPath) -or
+      -not (Test-Path -LiteralPath $SignToolPath -PathType Leaf) -or
+      [IO.Path]::GetFileName($SignToolPath) -ne "signtool.exe") {
+    throw "Specify an absolute Windows SDK signtool.exe path."
+  }
+  $ToolSignature = Get-AuthenticodeSignature -LiteralPath $SignToolPath
+  if ($ToolSignature.Status -ne "Valid" -or
+      $null -eq $ToolSignature.SignerCertificate -or
+      $ToolSignature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') {
+    throw "SignTool must have a valid Microsoft Authenticode signature."
+  }
+  $Certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SigningThumbprint"
+  if (-not $Certificate.HasPrivateKey) { throw "The configured signing identity has no accessible private key." }
+}
+function Sign-SaiVaArtifact([string] $Path) {
+  # Key access stays with the protected certificate store or hardware provider;
+  # no PFX, PIN, password or private key is accepted by the build script.
+  & $SignToolPath sign /s My /sha1 $SigningThumbprint /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 $Path
+  if ($LASTEXITCODE -ne 0) { throw "Authenticode signing or timestamp failed: $Path" }
+  & $SignToolPath verify /pa /tw $Path
+  if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed: $Path" }
+  $Signature = Get-AuthenticodeSignature -LiteralPath $Path
+  if ($Signature.Status -ne "Valid" -or $null -eq $Signature.SignerCertificate -or
+      $Signature.SignerCertificate.Thumbprint -ne $SigningThumbprint -or $null -eq $Signature.TimeStamperCertificate) {
+    throw "Expected timestamped signer could not be verified: $Path"
+  }
+}
 
 $Here = $PSScriptRoot
 $Root = (Resolve-Path (Join-Path $Here "..\..\..")).Path
@@ -54,6 +95,11 @@ foreach ($Binary in @("freefall-windows", "freefall-native-preview", "freefall-a
 }
 Rename-Item -LiteralPath (Join-Path (Join-Path $Stage "bin") "freefall-app.exe") -NewName "SaiVaAI.exe"
 Rename-Item -LiteralPath (Join-Path (Join-Path $Stage "bin") "freefall-mcp.exe") -NewName "SaiVaAI-mcp.exe"
+if ($Signing) {
+  Get-ChildItem -LiteralPath (Join-Path $Stage "bin") -Filter "*.exe" -File | ForEach-Object {
+    Sign-SaiVaArtifact $_.FullName
+  }
+}
 Copy-Item (Join-Path $Here "Freefall-preview.cmd") (Join-Path $Stage "SaiVaAI-preview.cmd")
 Copy-Item (Join-Path $Here "Start-Freefall.ps1") (Join-Path $Stage "Start-SaiVaAI.ps1")
 
@@ -126,9 +172,15 @@ if (-not (Test-Path (Join-Path $Tools "wix.exe"))) {
 $Msi = Join-Path $Out "SaiVaAI-$Version-x64.msi"
 & (Join-Path $Tools "wix.exe") build (Join-Path $Here "Freefall.wxs") -arch x64 -d "Version=$Version" -d "StageDir=$Stage" -o $Msi
 if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
+if ($Signing) { Sign-SaiVaArtifact $Msi }
 
 $Hash = (Get-FileHash -Algorithm SHA256 $Msi).Hash
 "{0}  {1}" -f $Hash.ToLowerInvariant(), [IO.Path]::GetFileName($Msi) | Set-Content "$Msi.sha256" -Encoding ascii
 Write-Host "built $Msi"
 Write-Host "sha256 $Hash"
-Write-Host "Not signed and not published. Install for a test with: msiexec /i `"$Msi`""
+if ($Signing) {
+  Write-Host "Timestamped first-party binaries and MSI verified. Not published."
+} else {
+  Write-Host "Unsigned developer preview. Not published."
+}
+Write-Host "Install for a test with: msiexec /i `"$Msi`""
