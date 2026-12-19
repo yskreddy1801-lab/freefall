@@ -126,7 +126,14 @@ jobs:
         run: |
           rustup run "$env:RUST_TOOLCHAIN" cargo build --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-native-preview
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & clients/windows/scripts/test-native-preview.ps1 -Executable clients/target/debug/freefall-native-preview.exe
+          & clients/windows/scripts/test-native-preview.ps1 -Executable clients/target/debug/freefall-native-preview.exe -BenchmarkOutput "$env:RUNNER_TEMP/saiva-simulation-benchmark.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: runner.os == 'Windows'
+        with:
+          name: saiva-ai-simulation-benchmark
+          path: ${{ runner.temp }}/saiva-simulation-benchmark.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Native local audio consent smoke test (no device access)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -141,6 +148,21 @@ jobs:
           $python = python -c "import sys; print(sys.executable)"
           if ($LASTEXITCODE -ne 0 -or -not $python) { throw 'Python not available' }
           & clients/windows/scripts/test-native-preview.ps1 -Executable clients/target/debug/freefall-native-preview.exe -Python $python
+      - name: Package unsigned Windows developer preview
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          clients/windows/packaging/build-preview.ps1 -OutputDirectory "$env:RUNNER_TEMP/freefall-preview"
+          $python = (python -c "import sys; print(sys.executable)").Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $python) { throw "Python not available" }
+          clients/windows/packaging/test-preview-launcher.ps1 -PreviewDirectory "$env:RUNNER_TEMP/freefall-preview" -Python $python
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: runner.os == 'Windows'
+        with:
+          name: saiva-ai-windows-preview
+          path: ${{ runner.temp }}/freefall-preview/
+          if-no-files-found: error
+          retention-days: 7
       - name: Real capture with cloud child (launch-only, no model requests)
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.windows-client-tests.outcome == 'success' }}
         env:
@@ -325,7 +347,6 @@ jobs:
     name: msi
     runs-on: windows-latest
     timeout-minutes: 30
-    if: vars.FREEFALL_PY_URL != '' && vars.FREEFALL_PY_SHA256 != ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -335,9 +356,75 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
           rustup default "$RUST_TOOLCHAIN"
-      - name: Build the MSI
+      - name: Parse Windows packaging scripts
         shell: pwsh
-        env:
-          PY_URL: ${{ vars.FREEFALL_PY_URL }}
-          PY_SHA256: ${{ vars.FREEFALL_PY_SHA256 }}
-        run: clients/windows/packaging/build-msi.ps1 -PythonUrl "$env:PY_URL" -PythonSha256 "$env:PY_SHA256"
+        run: |
+          Get-ChildItem clients/windows/packaging -Filter "*.ps1" | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw "Invalid PowerShell in $($_.Name): $($errors -join '; ')" }
+          }
+      - name: Verify production signing fails closed
+        shell: pwsh
+        run: |
+          try {
+            & clients/windows/packaging/build-msi.ps1 -RequireSigned -BuildExe
+            throw "Unsigned release was accepted"
+          } catch {
+            if ($_.Exception.Message -ne "A production build requires signing. Provision a protected code-signing key first.") { throw }
+          }
+      - name: Build the pinned MSI
+        shell: pwsh
+        run: clients/windows/packaging/build-msi.ps1
+      - name: Verify install, launcher and uninstall
+        shell: pwsh
+        run: clients/windows/packaging/test-msi.ps1 -Msi (Resolve-Path clients/windows/packaging/out/SaiVaAI-0.2.3-x64.msi).Path -TestSpeechInference
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: saiva-ai-windows-msi
+          path: |
+            clients/windows/packaging/out/SaiVaAI-0.2.3-x64.msi
+            clients/windows/packaging/out/SaiVaAI-0.2.3-x64.msi.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  bundle-dependency:
+    name: bundle-dependency
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify actual pinned Bal package signature and assembly
+        shell: pwsh
+        run: clients/windows/packaging/build-msi.ps1 -CheckBundleExtension
+
+  exe:
+    name: exe
+    needs: [msi, bundle-dependency]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: saiva-ai-windows-msi
+          path: clients/windows/packaging/out
+      - name: Build offline EXE from the exact accepted MSI
+        shell: pwsh
+        run: clients/windows/packaging/build-msi.ps1 -BuildExe -BundleOnly
+      - name: Verify offline EXE install, launcher and uninstall
+        shell: pwsh
+        run: clients/windows/packaging/test-bundle.ps1 -Bundle (Resolve-Path clients/windows/packaging/out/SaiVaAI-0.2.3-x64.exe).Path
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: saiva-ai-windows-exe
+          path: |
+            clients/windows/packaging/out/SaiVaAI-0.2.3-x64.exe
+            clients/windows/packaging/out/SaiVaAI-0.2.3-x64.exe.sha256
+          if-no-files-found: error
+          retention-days: 7

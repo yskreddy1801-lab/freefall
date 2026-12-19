@@ -674,6 +674,7 @@ class Session:
                 # Drawing is a client feature: only a client that says it
                 # draws (capability `draw`) gets shapes, cards and ink.
                 draw="draw" in self.capabilities and not self.local,
+                windows_draw="draw.windows" in self.capabilities and self.mode == "guide" and not self.local,
                 draw_visible="draw.visible" in self.capabilities and not self.local,
             ),
         )

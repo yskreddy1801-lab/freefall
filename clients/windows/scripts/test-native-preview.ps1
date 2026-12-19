@@ -2,9 +2,11 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Executable,
     [string]$Python,
-    [switch]$Audio
+    [switch]$Audio,
+    [string]$BenchmarkOutput
 )
 if ($Audio -and $Python) { throw 'Use either the audio or cloud smoke mode' }
+if ($BenchmarkOutput -and ($Audio -or $Python)) { throw 'Benchmark supports only simulation' }
 $ErrorActionPreference = 'Stop'
 
 # Only the child launched by this script is addressed. No global input.
@@ -120,9 +122,9 @@ function Wait-Check([string]$Description, [scriptblock]$Check) {
 function Answer-Start([int]$Answer) {
     [FreefallPreviewSmoke]::Command($window, $childPid, 101)
     Wait-Check 'native acknowledgment dialog' {
-        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall simulation') -ne [IntPtr]::Zero
+        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'SaiVa AI simulation') -ne [IntPtr]::Zero
     }
-    $dialog = [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall simulation')
+    $dialog = [FreefallPreviewSmoke]::Find($childPid, '#32770', 'SaiVa AI simulation')
     if ($Python) {
         # Standard MessageBox static text (ID 0xFFFF); inspect only this
         # process's own dialog, and never print the entire text.
@@ -134,7 +136,7 @@ function Answer-Start([int]$Answer) {
     }
     [FreefallPreviewSmoke]::Command($dialog, $childPid, $Answer)
     Wait-Check 'acknowledgment dialog dismissed' {
-        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall simulation') -eq [IntPtr]::Zero
+        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'SaiVa AI simulation') -eq [IntPtr]::Zero
     }
 }
 
@@ -145,16 +147,16 @@ function Enabled([int]$Id) {
 function Answer-AudioArm([int]$Answer) {
     [FreefallPreviewSmoke]::Command($window, $childPid, 101)
     Wait-Check 'audio consent dialog' {
-        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall local audio consent') -ne [IntPtr]::Zero
+        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'SaiVa AI local audio consent') -ne [IntPtr]::Zero
     }
-    $dialog = [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall local audio consent')
+    $dialog = [FreefallPreviewSmoke]::Find($childPid, '#32770', 'SaiVa AI local audio consent')
     $disclosure = [FreefallPreviewSmoke]::Text($dialog, $childPid, 65535)
     foreach ($required in @('Hold Space', 'release to finish', '15 seconds', 'Losing focus cancels', 'never sent to cloud or files')) {
         if (-not $disclosure.Contains($required)) { throw "Audio consent missing: $required" }
     }
     [FreefallPreviewSmoke]::Command($dialog, $childPid, $Answer)
     Wait-Check 'audio consent dismissed' {
-        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall local audio consent') -eq [IntPtr]::Zero
+        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'SaiVa AI local audio consent') -eq [IntPtr]::Zero
     }
 }
 
@@ -176,9 +178,9 @@ $childPid = [uint32]$process.Id
 try {
     if ($Audio) {
         Wait-Check 'native local audio window' {
-            [FreefallPreviewSmoke]::Find($childPid, 'FreefallLocalAudioPreview', 'Freefall — local audio test') -ne [IntPtr]::Zero
+            [FreefallPreviewSmoke]::Find($childPid, 'FreefallLocalAudioPreview', 'SaiVa AI — local audio test') -ne [IntPtr]::Zero
         }
-        $window = [FreefallPreviewSmoke]::Find($childPid, 'FreefallLocalAudioPreview', 'Freefall — local audio test')
+        $window = [FreefallPreviewSmoke]::Find($childPid, 'FreefallLocalAudioPreview', 'SaiVa AI — local audio test')
         Wait-Check 'initial audio controls' {
             (Enabled 101) -and (Enabled 103) -and -not (Enabled 102) -and -not (Enabled 105)
         }
@@ -209,9 +211,9 @@ try {
         return
     }
     Wait-Check 'native preview window' {
-        [FreefallPreviewSmoke]::Find($childPid, 'FreefallNativePreview', 'Freefall — native simulation') -ne [IntPtr]::Zero
+        [FreefallPreviewSmoke]::Find($childPid, 'FreefallNativePreview', 'SaiVa AI — native simulation') -ne [IntPtr]::Zero
     }
-    $window = [FreefallPreviewSmoke]::Find($childPid, 'FreefallNativePreview', 'Freefall — native simulation')
+    $window = [FreefallPreviewSmoke]::Find($childPid, 'FreefallNativePreview', 'SaiVa AI — native simulation')
     if ([FreefallPreviewSmoke]::IsWindowEnabled([FreefallPreviewSmoke]::Control($window, $childPid, 104))) {
         throw 'Send unexpectedly enabled before approval'
     }
@@ -257,18 +259,62 @@ try {
     }
     [FreefallPreviewSmoke]::Command($window, $childPid, 108)
     Wait-Check 'voice consent dialog' {
-        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall voice consent') -ne [IntPtr]::Zero
+        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'SaiVa AI voice consent') -ne [IntPtr]::Zero
     }
-    $dialog = [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall voice consent')
+    $dialog = [FreefallPreviewSmoke]::Find($childPid, '#32770', 'SaiVa AI voice consent')
     $disclosure = [FreefallPreviewSmoke]::Text($dialog, $childPid, 65535)
     foreach ($required in @('installed Windows system voice', 'Nearby people may hear it', 'Stop voice')) {
         if (-not $disclosure.Contains($required)) { throw "Narration consent missing: $required" }
     }
     [FreefallPreviewSmoke]::Command($dialog, $childPid, 7)
     Wait-Check 'declined narration remains inactive' {
-        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'Freefall voice consent') -eq [IntPtr]::Zero -and
+        [FreefallPreviewSmoke]::Find($childPid, '#32770', 'SaiVa AI voice consent') -eq [IntPtr]::Zero -and
         (Enabled 108) -and -not (Enabled 109) -and
         [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Simulated request completed.'
+    }
+    if ($BenchmarkOutput) {
+        # Synthetic UI round-trip benchmark, not a real provider latency measurement.
+        # Sample only our own process. Do not record screen, audio or request content.
+        $samples = [System.Collections.Generic.List[double]]::new()
+        $process.Refresh()
+        $cpuStart = $process.TotalProcessorTime.TotalMilliseconds
+        $initialWorkingSet = $process.WorkingSet64
+        $maxWorkingSet = $initialWorkingSet
+        $wall = [Diagnostics.Stopwatch]::StartNew()
+        for ($i = 0; $i -lt 20; $i++) {
+            $previous = [FreefallPreviewSmoke]::Text($window, $childPid, 106)
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            [FreefallPreviewSmoke]::Set($window, $childPid, 103, "synthetic benchmark request $i")
+            [FreefallPreviewSmoke]::Command($window, $childPid, 104)
+            Wait-Check "benchmark request $i" {
+                $reply = [FreefallPreviewSmoke]::Text($window, $childPid, 106)
+                $reply -ne $previous -and $reply.Contains("No screen was read") -and
+                [FreefallPreviewSmoke]::Text($window, $childPid, 105) -eq 'Simulated request completed.'
+            }
+            $samples.Add($timer.Elapsed.TotalMilliseconds)
+            $process.Refresh()
+            $maxWorkingSet = [Math]::Max($maxWorkingSet, $process.WorkingSet64)
+        }
+        $sorted = @($samples | Sort-Object)
+        $process.Refresh()
+        $report = [ordered]@{
+            schema = 1
+            workload = 'native simulated desktop request-response (no capture, devices or provider)'
+            polling_interval_ms = 100
+            count = $samples.Count
+            latency_ms = [ordered]@{
+                min = $sorted[0]
+                median = ($sorted[9] + $sorted[10]) / 2
+                p95 = $sorted[18]
+                max = $sorted[19]
+            }
+            wall_ms = $wall.Elapsed.TotalMilliseconds
+            cpu_ms = $process.TotalProcessorTime.TotalMilliseconds - $cpuStart
+            initial_working_set_bytes = $initialWorkingSet
+            max_sampled_working_set_bytes = $maxWorkingSet
+            final_working_set_bytes = $process.WorkingSet64
+        }
+        $report | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $BenchmarkOutput -Encoding utf8
     }
     [FreefallPreviewSmoke]::Command($window, $childPid, 102)
     Wait-Check 'session stopped' {

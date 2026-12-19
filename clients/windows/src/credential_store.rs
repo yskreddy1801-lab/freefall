@@ -14,6 +14,8 @@ fn target(vendor: &str) -> Result<&'static str, String> {
     match vendor {
         "openai" => Ok("Freefall/desktop/provider/openai"),
         "openrouter" => Ok("Freefall/desktop/provider/openrouter"),
+        "anthropic" => Ok("Freefall/desktop/provider/anthropic"),
+        "gemini" => Ok("Freefall/desktop/provider/gemini"),
         _ => Err("unsupported desktop credential provider".into()),
     }
 }

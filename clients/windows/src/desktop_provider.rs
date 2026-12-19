@@ -23,6 +23,7 @@ pub struct PreparedProvider {
     endpoint: String,
     credential_env: String,
     credential: OsString,
+    private_mcp: bool,
 }
 
 fn valid_model(model: &str) -> bool {
@@ -46,7 +47,19 @@ fn route(spec: &str) -> Result<(String, String), String> {
     let entry = catalog.get(vendor).ok_or("provider not yet enabled for desktop")?;
     let endpoint = entry["endpoint"].as_str().ok_or("invalid provider endpoint")?;
     let key = entry["credential_env"].as_str().ok_or("invalid credential name")?;
+    if vendor == "gemini" {
+        let model = model.strip_prefix("models/").unwrap_or(model);
+        if !valid_model(model) || !model.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+            return Err("invalid Gemini model identifier".into());
+        }
+        return Ok((endpoint.replace("{model}", model), key.into()));
+    }
     Ok((endpoint.into(), key.into()))
+}
+
+/// Validate the bundled HTTP route without reading credentials.
+pub fn validate_desktop_route(spec: &str) -> Result<(), String> {
+    route(spec).map(|_| ())
 }
 
 /// The initial Windows Live route is deliberately distinct from the HTTP
@@ -89,7 +102,7 @@ impl PreparedProvider {
             return Err("selection is not an approved Live route".into());
         }
         Ok(format!(
-            "Model: {}. Destination: {}. Microphone audio and transcription are processed by OpenAI; charges and provider retention may apply. Audio-only: no screen or computer actions.",
+            "Model: {}. Destination: {}. Microphone audio and transcription are processed by OpenAI; charges and provider retention may apply. Screen sharing requires separate approval. Computer actions are disabled in Live.",
             self.spec, self.endpoint
         ))
     }
@@ -98,7 +111,11 @@ impl PreparedProvider {
     /// developer-stage mechanism, not a production credential store.
     pub fn from_environment(spec: &str) -> Result<Self, String> {
         let (endpoint, credential_env) = route(spec)?;
-        let credential = std::env::var_os(&credential_env).ok_or("selected provider credential is missing")?;
+        let credential = if credential_env.is_empty() {
+            OsString::new()
+        } else {
+            std::env::var_os(&credential_env).ok_or("selected provider credential is missing")?
+        };
         Self::new(spec, endpoint, credential_env, credential)
     }
 
@@ -108,12 +125,20 @@ impl PreparedProvider {
     pub fn from_windows_vault(spec: &str) -> Result<Self, String> {
         let (endpoint, credential_env) = route(spec)?;
         let vendor = spec.split_once(':').ok_or("use vendor:model")?.0;
-        let credential = crate::credential_store::read(vendor)?;
+        let credential = if credential_env.is_empty() {
+            OsString::new()
+        } else {
+            crate::credential_store::read(vendor)?
+        };
         Self::new(spec, endpoint, credential_env, credential)
     }
 
     fn new(spec: &str, endpoint: String, credential_env: String, credential: OsString) -> Result<Self, String> {
-        if !credential
+        if credential_env.is_empty() {
+            if !credential.is_empty() {
+                return Err("local provider must not receive a cloud credential".into());
+            }
+        } else if !credential
             .to_str()
             .is_some_and(|key| !key.is_empty() && key.len() <= 4096 && key.bytes().all(|b| (33..=126).contains(&b)))
         {
@@ -124,6 +149,7 @@ impl PreparedProvider {
             endpoint,
             credential_env,
             credential,
+            private_mcp: false,
         })
     }
 
@@ -132,6 +158,17 @@ impl PreparedProvider {
         let spec = "openai:test-model";
         let (endpoint, name) = route(spec).unwrap();
         Self::new(spec, endpoint, name, "test-only-credential".into()).unwrap()
+    }
+
+    /// Call only after the separate private MCP sharing disclosure.
+    pub fn approve_private_mcp(mut self) -> Self {
+        self.private_mcp = true;
+        self
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn private_mcp(&self) -> bool {
+        self.private_mcp
     }
 
     pub fn spec(&self) -> &str {
@@ -145,6 +182,12 @@ impl PreparedProvider {
     /// Native UI must display this and obtain separate capture consent before
     /// using the selection. This method never exposes the credential.
     pub fn disclosure(&self) -> String {
+        if self.credential_env.is_empty() {
+            return format!(
+                "Model: {}. Destination: {}. SaiVa AI sends no cloud key. Use a trusted locally installed vision model; the local server controls any forwarding.",
+                self.spec, self.endpoint
+            );
+        }
         format!(
             "Model: {}. Destination: {}. Requests may include screen images and text; provider processing and retention apply.",
             self.spec, self.endpoint
@@ -160,7 +203,9 @@ impl PreparedProvider {
                 command.env(name, value);
             }
         }
-        command.env(&self.credential_env, &self.credential);
+        if !self.credential_env.is_empty() {
+            command.env(&self.credential_env, &self.credential);
+        }
     }
 }
 
@@ -196,6 +241,31 @@ mod tests {
         ] {
             assert!(route(spec).is_err(), "{spec:?}");
         }
+    }
+
+    #[test]
+    fn additional_model_routes_are_exact_and_local_has_no_key() {
+        assert_eq!(
+            route("anthropic:claude-test").unwrap().0,
+            "https://api.anthropic.com/v1/messages"
+        );
+        assert_eq!(
+            route("gemini:models/gemini-test").unwrap().0,
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-test:streamGenerateContent?alt=sse"
+        );
+        for spec in ["gemini:a/b", "gemini:a:b", "gemini:models/../x", "gemini:models/"] {
+            assert!(route(spec).is_err());
+        }
+        let local = prepared("ollama:vision-test", "").unwrap();
+        assert_eq!(local.endpoint(), "http://127.0.0.1:11434/v1/chat/completions");
+        assert!(prepared("ollama:vision-test", "test-only-key").is_err());
+        let mut command = Command::new("python");
+        local.apply_environment(&mut command);
+        assert!(
+            command
+                .get_envs()
+                .all(|(name, _)| RUNTIME_ENV.iter().any(|allowed| name == *allowed))
+        );
     }
 
     #[test]

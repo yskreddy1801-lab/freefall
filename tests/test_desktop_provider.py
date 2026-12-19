@@ -11,6 +11,12 @@ from freefall.providers import get_provider
     [
         ("openai:gpt-test", "https://api.openai.com/v1/responses"),
         ("openrouter:vendor/model:free", "https://openrouter.ai/api/v1/chat/completions"),
+        ("anthropic:claude-test", "https://api.anthropic.com/v1/messages"),
+        (
+            "gemini:models/gemini-test",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-test:streamGenerateContent?alt=sse",
+        ),
+        ("ollama:vision-test", "http://127.0.0.1:11434/v1/chat/completions"),
     ],
 )
 def test_routes(spec, endpoint):
@@ -29,6 +35,9 @@ def test_routes(spec, endpoint):
         "openrouter:vendor//model",
         "openai:https://other.test",
         "openai:model?x",
+        "gemini:a/b",
+        "gemini:a:b",
+        "gemini:models/../x",
     ],
 )
 def test_reject_unapproved_route(spec):
@@ -65,3 +74,11 @@ def test_config_ignores_rerouting_and_other_keys(monkeypatch, tmp_path, vendor):
         cfg.base_url("anthropic")
     provider = get_provider(route.spec, cfg)
     assert provider.base_url == route.base_url
+
+
+def test_local_route_ignores_cloud_keys(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only-credential")
+    monkeypatch.setenv("FREEFALL_OLLAMA_BASE_URL", "https://unapproved.invalid")
+    cfg = prepare("ollama:vision-test", str(tmp_path))
+    assert cfg.api_key("ollama") is None
+    assert cfg.base_url("ollama") == "http://127.0.0.1:11434/v1"

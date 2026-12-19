@@ -204,6 +204,17 @@ impl Preview {
         })
     }
 
+    /// Consume a completed transcription exactly once, discarding its audio.
+    /// The caller must review the draft before submitting it to a model.
+    pub fn take_transcript(&mut self) -> Option<String> {
+        if self.is_busy() || self.phase != Phase::Recorded || self.transcript.trim().is_empty() {
+            return None;
+        }
+        let draft = std::mem::take(&mut self.transcript);
+        self.stop();
+        Some(draft)
+    }
+
     pub fn end_hold(&mut self) {
         if let Some(hold) = &self.hold {
             hold.released.store(true, Ordering::Release);
@@ -255,11 +266,43 @@ impl Preview {
                     "Local recording ready. Play, transcribe or discard."
                 };
             }
-            _ => {
+            failure => {
                 self.pcm = None;
                 self.transcript.clear();
+                self.status = if self.phase == Phase::Transcribing {
+                    let code = match &failure {
+                        Ok(Err(code)) => code.as_str(),
+                        _ => "",
+                    };
+                    match code {
+                        "speech worker startup" => "Speech worker startup failed. Recording discarded.",
+                        "speech worker transport" => "Speech worker connection closed or failed. Recording discarded.",
+                        "speech worker deadline" | "speech inference timeout" => {
+                            "Speech inference timed out. Recording discarded."
+                        }
+                        "speech audio timeout" | "speech audio invalid" => {
+                            "Speech worker rejected the audio input. Recording discarded."
+                        }
+                        "speech model unavailable" => {
+                            "Local speech model unavailable. Check Speech Setup. Recording discarded."
+                        }
+                        "speech model verification timeout" => {
+                            "Speech model verification timed out. Recording discarded."
+                        }
+                        "speech model load timeout" => "Speech model loading timed out. Recording discarded.",
+                        "speech model load failed" => "Speech model loading failed. Recording discarded.",
+                        "speech inference failed" => "Local model inference failed. Recording discarded.",
+                        "speech worker invalid response" => {
+                            "Speech worker returned an invalid response. Recording discarded."
+                        }
+                        _ => {
+                            "Transcription failed. Check SaiVa AI Speech Setup and the local Whisper model. Recording discarded."
+                        }
+                    }
+                } else {
+                    "Audio unavailable or failed. No recording retained."
+                };
                 self.phase = Phase::Faulted;
-                self.status = "Audio unavailable or failed. No recording retained.";
             }
         }
     }
@@ -336,6 +379,61 @@ mod tests {
         *hold.heartbeat.lock().unwrap() = Instant::now() - HOLD_LEASE;
         assert!(!hold.alive(true));
         assert!(!hold.alive(false));
+    }
+
+    #[test]
+    fn completed_speech_draft_is_consumed_once_and_audio_discarded() {
+        let mut p = Preview::default();
+        assert!(p.take_transcript().is_none());
+        p.launch(Phase::Transcribing, |_| {
+            Ok((LocalPcm::new(vec![0; 4800])?, Some("describe this screen".into())))
+        })
+        .unwrap();
+        assert!(p.take_transcript().is_none());
+        finish(&mut p);
+        assert_eq!(p.take_transcript().as_deref(), Some("describe this screen"));
+        assert!(p.take_transcript().is_none());
+        assert!(!p.has_recording());
+        assert_eq!(p.phase, Phase::Idle);
+    }
+
+    #[test]
+    fn transcription_failure_reports_setup_and_discards_audio() {
+        let mut p = Preview::default();
+        p.launch(Phase::Transcribing, |_| Err("fixture failure".into()))
+            .unwrap();
+        finish(&mut p);
+        assert_eq!(p.phase, Phase::Faulted);
+        assert!(p.status.contains("Speech Setup"));
+        assert!(!p.has_recording());
+        assert!(p.take_transcript().is_none());
+    }
+
+    #[test]
+    fn transcription_failure_reports_specific_safe_stage() {
+        let mut p = Preview::default();
+        p.launch(Phase::Transcribing, |_| Err("speech worker transport".into()))
+            .unwrap();
+        finish(&mut p);
+        assert_eq!(p.phase, Phase::Faulted);
+        assert!(p.status.contains("connection closed"));
+        assert!(!p.has_recording());
+    }
+
+    #[test]
+    fn stopped_transcription_cannot_publish_late_draft() {
+        let mut p = Preview::default();
+        p.launch(Phase::Transcribing, |stop| {
+            while !stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Ok((LocalPcm::new(vec![0; 4800])?, Some("late draft".into())))
+        })
+        .unwrap();
+        p.stop();
+        finish(&mut p);
+        assert!(p.take_transcript().is_none());
+        assert!(!p.has_recording());
     }
 
     #[test]

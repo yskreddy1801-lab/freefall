@@ -20,6 +20,8 @@
 //! The `win` module only calls the Windows APIs and is compiled on Windows
 //! (checked from a Mac with `make check-windows`).
 
+pub mod app_launcher;
+pub mod app_settings;
 pub mod audio;
 pub mod audio_preview;
 pub mod audio_stream;
@@ -46,6 +48,7 @@ pub mod live_window;
 pub mod owned_brain;
 #[cfg(windows)]
 pub mod private_apps;
+pub mod private_drive;
 pub mod uia;
 pub mod voice_preview;
 pub mod winlist;

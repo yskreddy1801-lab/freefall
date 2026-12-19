@@ -1,3 +1,7 @@
+# SaiVa AI for Windows
+
+The Windows distribution is now branded **SaiVa AI**. See [BRANDING.md](BRANDING.md) for installer names, compatibility and licensing, and [ACCEPTANCE.md](ACCEPTANCE.md) for validation. The historical Freefall engineering notes below retain their original names and commands.
+
 # Freefall for Windows
 
 The Windows client: the shared Rust core (`../core`) plus real Windows
@@ -102,23 +106,24 @@ above are fully tested on macOS.
 
 ## Packaging
 
-`packaging/build-msi.ps1` builds `Freefall-<version>-x64.msi` (WiX 5, pinned):
-the release client in `bin\` (added to PATH), a standalone CPython in
-`brain\python\` checked against the SHA-256 you pass, the brain installed into
-it from this checkout with its exactly pinned dependencies (wheels only), and
-`freefall-brain.cmd` to start it on loopback. No path of the build machine
-ships: the client is built with `--remap-path-prefix` for the checkout and
-the cargo home, pip installs with `--no-compile`, `direct_url.json` and the
-`Scripts\` launchers are removed, byte-code is compiled once with
-`python -B -m compileall -f -s <stage> -p brain\python --invalidation-mode unchecked-hash`,
-the brain runs with `-B`, and the build fails if any staged file still names
-the checkout, the stage folder or the cargo home. It builds a file; it does
-not sign, upload or publish. The `windows-msi` CI job runs it when the
-`FREEFALL_PY_URL` and `FREEFALL_PY_SHA256` repository variables are set.
+On Windows, build the pinned MSI and optional offline EXE with:
 
+```powershell
+pwsh clients/windows/packaging/build-msi.ps1 -BuildExe
 ```
-pwsh clients/windows/packaging/build-msi.ps1 -PythonUrl <install_only archive URL> -PythonSha256 <hex>
-```
+
+The MSI is `SaiVaAI-0.2.3-x64.msi` and the optional EXE is `SaiVaAI-0.2.3-x64.exe`. Both use the same
+application payload: the release client in `bin\` (added to PATH), a SHA-256-verified standalone
+CPython, the pinned brain and dependencies, and the on-device speech runtime. WiX 5 and the
+bootstrapper extension are pinned. The build fails if first-party staged files retain build-machine paths.
+The EXE embeds the exact MSI, so choose one installer, not both.
+
+Developer builds are unsigned and not production releases. The protected tag-based workflow requires
+the expected timestamped signer for native executables, MSI, the embedded Burn engine and the final EXE.
+It verifies and installs both exact artifacts on an isolated Windows runner before creating a draft release.
+See [ACCEPTANCE.md](ACCEPTANCE.md) for prerequisites and the remaining physical-device and upgrade gates.
+
+Use the pinned default Python archive unless both the URL and its SHA-256 are deliberately overridden.
 
 ## Windows desktop migration: sidecar ownership
 

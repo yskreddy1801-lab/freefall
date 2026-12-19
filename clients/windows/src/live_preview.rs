@@ -22,6 +22,7 @@ pub enum LivePhase {
 pub struct LivePreview {
     pub phase: LivePhase,
     pub user_text: String,
+    pub user_final: bool,
     pub agent_text: String,
     pub interruptions: usize,
     pub final_replies: usize,
@@ -68,6 +69,8 @@ impl LivePreview {
                 let active = d["active"].as_bool().ok_or("invalid Live activity")?;
                 match d["who"].as_str() {
                     Some("user") if active => {
+                        self.user_final = false;
+                        self.user_text.clear();
                         self.clear_voice();
                         self.interrupted = true;
                     }
@@ -96,7 +99,10 @@ impl LivePreview {
                 }
                 let final_text = d["final"].as_bool().ok_or("invalid Live transcript final flag")?;
                 match d["role"].as_str() {
-                    Some("user") => self.user_text = text.to_owned(),
+                    Some("user") => {
+                        self.user_text = text.to_owned();
+                        self.user_final = final_text;
+                    }
                     Some("agent") if self.provider.is_some() && self.interrupted => {}
                     Some("agent") => {
                         self.agent_text = text.to_owned();
@@ -160,6 +166,7 @@ impl LivePreview {
     }
 
     pub fn stop(&mut self) {
+        self.user_final = false;
         self.clear_voice();
         self.phase = LivePhase::Stopping;
     }

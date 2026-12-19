@@ -8,6 +8,7 @@
 
 pub mod backend;
 pub mod fakes;
+pub mod guide;
 pub mod lines;
 pub mod media;
 pub mod plan;

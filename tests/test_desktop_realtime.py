@@ -11,6 +11,7 @@ from websockets.exceptions import InvalidStatus
 
 from freefall.desktop_realtime import CHUNK_BYTES, DirectConnect, DesktopRealtime, live_route
 from freefall.providers.base import ProviderError
+from freefall.types import Frame
 
 SPEC = "openai-realtime:test-model"
 URL = "wss://api.openai.com/v1/realtime?model=test-model"
@@ -228,5 +229,28 @@ def test_unknown_response_audio_fails_closed():
                 await anext(backend.events())
         finally:
             await backend.close()
+
+    asyncio.run(scenario())
+
+
+def test_approved_vision_retires_old_images_without_tools():
+    async def scenario():
+        socket = FakeSocket([updated()])
+        backend = DesktopRealtime(SPEC, URL, "test-only-key", connector=lambda *a, **kw: socket, screen=True)
+        frame = Frame(b"synthetic", 32, 24, 0)
+        with pytest.raises(ProviderError):
+            await backend.send_frame(frame)
+        await backend.connect("", [])
+        for _ in range(3):
+            assert await backend.send_frame(frame)
+        assert len(backend._images) == 2
+        assert any(event["type"] == "conversation.item.delete" for event in socket.sent)
+        assert socket.sent[0]["session"]["tools"] == []
+        assert socket.sent[0]["session"]["tool_choice"] == "none"
+        with pytest.raises(ProviderError):
+            await backend.send_frame(frame, "unapproved note")
+        with pytest.raises(ProviderError):
+            await backend.send_tool_result("call", "act", {})
+        await backend.close()
 
     asyncio.run(scenario())

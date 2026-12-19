@@ -2,7 +2,7 @@
 //! Default uses synthetic backends. An explicitly approved Windows offline
 //! capture test replaces only the capture backend, with no remote provider.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use freefall_client_core::fakes;
 use freefall_client_core::privacy::CaptureScope;
@@ -27,10 +27,14 @@ pub struct Preview {
     cloud: bool,
     cloud_capture: bool,
     cloud_private: bool,
+    guide: bool,
+    guide_marks: Vec<(freefall_client_core::guide::Mark, Option<Instant>)>,
     pub phase: Phase,
     pub busy: bool,
     pub status: String,
     pub reply: String,
+    pub reply_revision: u64,
+    confirmation: Option<(String, String, Instant)>,
 }
 
 impl Default for Preview {
@@ -41,10 +45,14 @@ impl Default for Preview {
             cloud: false,
             cloud_capture: false,
             cloud_private: false,
+            guide: false,
+            guide_marks: Vec::new(),
             phase: Phase::Idle,
             busy: false,
             status: "Start a simulated session.".into(),
             reply: String::new(),
+            reply_revision: 0,
+            confirmation: None,
         }
     }
 }
@@ -78,8 +86,9 @@ fn peer(mut transport: MemTransport) {
                     ev::INPUT_TEXT_APPEND if established => {
                         id += 1;
                         let say = Say {
-                            text: "Simulation received your request. No screen was read and no action was executed."
-                                .into(),
+                            text: format!(
+                                "Simulation received your request. No screen was read and no action was executed. Response {id}."
+                            ),
                         };
                         if transport
                             .send_text(encode(ev::SAY, Some("native-preview"), 0.0, id, &say))
@@ -257,12 +266,121 @@ impl Preview {
         Ok(())
     }
 
+    #[cfg(windows)]
+    pub fn start_cloud_background(
+        &mut self,
+        python: std::path::PathBuf,
+        provider: crate::desktop_provider::PreparedProvider,
+        app: crate::private_apps::PrivateApp,
+        capture: CaptureDecision,
+        actions: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_cloud_background(python, provider, app, capture, actions)?;
+        self.install(worker, true);
+        self.cloud = true;
+        self.cloud_private = true;
+        self.status = "Opening approved private background UI Automation session.".into();
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub fn start_cloud_drive(
+        &mut self,
+        python: std::path::PathBuf,
+        provider: crate::desktop_provider::PreparedProvider,
+        app: crate::private_apps::PrivateApp,
+        capture: CaptureDecision,
+        actions: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_cloud_drive(python, provider, app, capture, actions)?;
+        self.install(worker, true);
+        self.cloud = true;
+        self.cloud_private = true;
+        self.status = "Opening approved private Drive session.".into();
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub fn start_cloud_guide(
+        &mut self,
+        python: std::path::PathBuf,
+        provider: crate::desktop_provider::PreparedProvider,
+        decision: CaptureDecision,
+    ) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err("close the current session first".into());
+        }
+        let worker = crate::desktop_runtime::start_cloud_guide(python, provider, decision)?;
+        self.install(worker, true);
+        self.cloud = true;
+        self.cloud_capture = true;
+        self.guide = true;
+        self.status = "Opening read-only Guide session.".into();
+        Ok(())
+    }
+
+    pub fn guide_marks(&self) -> Vec<freefall_client_core::guide::Mark> {
+        if self.phase != Phase::Ready || !self.guide {
+            return Vec::new();
+        }
+        let now = Instant::now();
+        self.guide_marks
+            .iter()
+            .filter(|(_, expires)| expires.is_none_or(|expires| now < expires))
+            .map(|(mark, _)| mark.clone())
+            .collect()
+    }
+
+    fn push_guide_mark(
+        marks: &mut Vec<(freefall_client_core::guide::Mark, Option<Instant>)>,
+        mark: freefall_client_core::guide::Mark,
+        now: Instant,
+    ) {
+        use freefall_client_core::guide::Mark;
+        marks.retain(|(_, expires)| expires.is_none_or(|expires| expires > now));
+        if let Mark::Erase(id) = &mark {
+            marks.retain(|(old, _)| !matches!(old, Mark::Named { id: old_id, .. } if old_id == id));
+            return;
+        }
+        marks.retain(|(old, _)| match (&mark, old) {
+            (Mark::Named { id, .. }, Mark::Named { id: old_id, .. }) => id != old_id,
+            _ => old != &mark,
+        });
+        if marks.len() >= 8 {
+            // Never displace an explicitly retained drawing to show a
+            // transient path. If all slots are retained, refuse the new one.
+            let Some(index) = marks.iter().position(|(_, expires)| expires.is_some()) else {
+                return;
+            };
+            marks.remove(index);
+        }
+        let expires = if matches!(&mark, Mark::Named { keep: true, .. }) {
+            None
+        } else {
+            Some(now + Duration::from_secs(5))
+        };
+        marks.push((mark, expires));
+    }
+
+    pub fn clear_guide(&mut self) {
+        self.guide_marks.clear();
+    }
+
     fn install(&mut self, worker: DesktopWorker, offline: bool) {
         self.worker = Some(worker);
         self.offline = offline;
         self.cloud = false;
         self.cloud_capture = false;
         self.cloud_private = false;
+        self.guide = false;
+        self.guide_marks.clear();
+        self.confirmation = None;
         self.phase = Phase::Starting;
         self.busy = false;
         self.status = if offline {
@@ -274,12 +392,29 @@ impl Preview {
         self.reply.clear();
     }
 
+    pub fn confirmation(&self) -> Option<&str> {
+        self.confirmation
+            .as_ref()
+            .filter(|(_, _, deadline)| Instant::now() < *deadline)
+            .map(|(_, summary, _)| summary.as_str())
+    }
+
+    pub fn answer_confirmation(&mut self, approved: bool) -> Result<(), String> {
+        let (id, _, deadline) = self.confirmation.take().ok_or("no pending confirmation")?;
+        self.worker
+            .as_ref()
+            .ok_or("no session")?
+            .answer_confirmation(id, approved && Instant::now() < deadline)
+    }
+
     pub fn submit(&mut self, text: String) -> Result<(), String> {
         if self.phase != Phase::Ready || self.busy {
             return Err("wait until the session is ready".into());
         }
         self.worker.as_ref().ok_or("no session")?.submit_text(text)?;
         self.busy = true;
+        self.reply.clear();
+        self.guide_marks.clear();
         self.status = if self.cloud {
             "Waiting for cloud response."
         } else if self.offline {
@@ -292,6 +427,8 @@ impl Preview {
     }
 
     pub fn stop(&mut self) {
+        self.guide_marks.clear();
+        self.confirmation = None;
         if let Some(worker) = &self.worker {
             worker.request_stop();
             self.phase = Phase::Stopping;
@@ -312,6 +449,13 @@ impl Preview {
     }
 
     pub fn poll(&mut self) {
+        if self
+            .confirmation
+            .as_ref()
+            .is_some_and(|(_, _, deadline)| Instant::now() >= *deadline)
+        {
+            self.confirmation = None;
+        }
         let Some(worker) = self.worker.as_mut() else {
             return;
         };
@@ -341,9 +485,39 @@ impl Preview {
                 }
                 .into();
             }
+            if self.guide {
+                for result in &update.results {
+                    if !result.ok {
+                        continue;
+                    }
+                    if let Some(observed) = &result.observed {
+                        if observed["guide_clear"].as_bool() == Some(true) {
+                            self.guide_marks.clear();
+                        } else if let Ok(rect) =
+                            serde_json::from_value::<freefall_client_core::guide::Mark>(observed["guide_mark"].clone())
+                        {
+                            Self::push_guide_mark(&mut self.guide_marks, rect, Instant::now());
+                        }
+                    }
+                }
+            }
             match update.event {
-                Some(BrainEvent::Say(say)) => self.reply = say.text.chars().take(4096).collect(),
-                Some(BrainEvent::TaskUpdated(task)) if task.state == "done" => {
+                Some(BrainEvent::ConfirmRequest(r))
+                    if self.cloud_private && r.countdown_s.is_finite() && r.countdown_s > 0.0 =>
+                {
+                    if self.confirmation.is_none() {
+                        self.confirmation = Some((
+                            r.confirm_id,
+                            r.summary,
+                            Instant::now() + Duration::from_secs_f64(r.countdown_s.min(50.0)),
+                        ));
+                    }
+                }
+                Some(BrainEvent::Say(say)) => {
+                    self.reply = say.text.chars().take(4096).collect();
+                    self.reply_revision = self.reply_revision.wrapping_add(1);
+                }
+                Some(BrainEvent::TaskUpdated(task)) if task.state == "done" && self.confirmation.is_none() => {
                     self.busy = false;
                     self.status = if self.cloud {
                         "Cloud request completed."
@@ -370,6 +544,8 @@ impl Preview {
         }
         if let Some(result) = worker.try_finish() {
             self.worker = None;
+            self.confirmation = None;
+            self.guide_marks.clear();
             self.busy = false;
             if result.is_ok() {
                 self.phase = Phase::Idle;
@@ -465,5 +641,65 @@ mod tests {
         p.stop();
         until(&mut p, |p| !p.is_open());
         assert_eq!(p.phase, Phase::Idle);
+    }
+}
+
+#[cfg(test)]
+mod guide_mark_tests {
+    use super::*;
+    use freefall_client_core::guide::Mark;
+
+    #[test]
+    fn named_guide_marks_replace_erase_and_respect_retained_slots() {
+        let mut preview = Preview {
+            phase: Phase::Ready,
+            guide: true,
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let named = |id: String, x, keep| Mark::Named {
+            id,
+            mark: Box::new(Mark::Rect([x, 0, 10, 10])),
+            keep,
+        };
+        for x in 0..8 {
+            Preview::push_guide_mark(&mut preview.guide_marks, named(x.to_string(), x, true), now);
+        }
+        Preview::push_guide_mark(&mut preview.guide_marks, Mark::Rect([99, 0, 10, 10]), now);
+        assert_eq!(preview.guide_marks.len(), 8);
+        let later = now + Duration::from_secs(6);
+        let replacement = named("0".into(), 50, true);
+        Preview::push_guide_mark(&mut preview.guide_marks, replacement.clone(), later);
+        assert_eq!(preview.guide_marks.len(), 8);
+        assert_eq!(preview.guide_marks.last().unwrap().0, replacement);
+        Preview::push_guide_mark(&mut preview.guide_marks, Mark::Erase("0".into()), later);
+        assert_eq!(preview.guide_marks.len(), 7);
+        preview.clear_guide();
+        assert!(preview.guide_marks.is_empty());
+    }
+
+    #[test]
+    fn guide_marks_are_bounded_deduplicated_and_cleared() {
+        let mut preview = Preview {
+            phase: Phase::Ready,
+            guide: true,
+            ..Default::default()
+        };
+        let now = Instant::now();
+        for x in 0..10 {
+            Preview::push_guide_mark(&mut preview.guide_marks, Mark::Rect([x, 0, 10, 10]), now);
+        }
+        assert_eq!(preview.guide_marks().len(), 8);
+        assert_eq!(preview.guide_marks()[0], Mark::Rect([2, 0, 10, 10]));
+        Preview::push_guide_mark(&mut preview.guide_marks, Mark::Rect([9, 0, 10, 10]), now);
+        assert_eq!(preview.guide_marks().len(), 8);
+        Preview::push_guide_mark(
+            &mut preview.guide_marks,
+            Mark::Ellipse([0, 0, 10, 10]),
+            now + Duration::from_secs(6),
+        );
+        assert_eq!(preview.guide_marks.len(), 1);
+        preview.clear_guide();
+        assert!(preview.guide_marks().is_empty());
     }
 }

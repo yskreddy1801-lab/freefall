@@ -39,7 +39,7 @@ pub struct DesktopLaunch {
 // https://devblogs.microsoft.com/oldnewthing/20211105-00/?p=105878
 static PROCESS_MTA: OnceLock<Result<(), String>> = OnceLock::new();
 
-fn retain_process_mta() -> Result<(), String> {
+pub(crate) fn retain_process_mta() -> Result<(), String> {
     PROCESS_MTA
         .get_or_init(|| {
             // SAFETY: called after successful RoInitialize, outside DLL
@@ -51,10 +51,10 @@ fn retain_process_mta() -> Result<(), String> {
         .clone()
 }
 
-struct Apartment;
+pub(crate) struct Apartment;
 
 impl Apartment {
-    fn enter() -> Result<Self, String> {
+    pub(crate) fn enter() -> Result<Self, String> {
         // SAFETY: initialize the Windows Runtime (and COM) on the worker,
         // before constructing any WGC, D3D or WIC object. Balanced in Drop.
         unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| format!("WinRT: {e}"))?;
@@ -215,6 +215,30 @@ pub fn start_cloud_private(
     start_cloud(python, provider, decision, Some(app.scope()?), true, false)
 }
 
+/// Explicitly approved private UI Automation mode. Raw pointer/keyboard events
+/// are not enabled; the core's existing element validation and deny-by-default
+/// confirmation policy remain in effect.
+pub fn start_cloud_background(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    app: crate::private_apps::PrivateApp,
+    capture: CaptureDecision,
+    actions: CaptureDecision,
+) -> Result<DesktopWorker, String> {
+    if capture != CaptureDecision::Approved || actions != CaptureDecision::Approved {
+        return Err("both private sharing and background actions require approval".into());
+    }
+    start_cloud_mode(
+        python,
+        provider,
+        capture,
+        Some(app.scope()?),
+        true,
+        false,
+        Mode::Background,
+    )
+}
+
 fn start_cloud(
     python: PathBuf,
     provider: crate::desktop_provider::PreparedProvider,
@@ -223,6 +247,73 @@ fn start_cloud(
     capture: bool,
     launch_only: bool,
 ) -> Result<DesktopWorker, String> {
+    start_cloud_mode(
+        python,
+        provider,
+        decision,
+        private_scope,
+        capture,
+        launch_only,
+        Mode::DryRun,
+    )
+}
+
+/// Read-only visual guidance for the primary display.
+pub fn start_cloud_guide(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    decision: CaptureDecision,
+) -> Result<DesktopWorker, String> {
+    start_cloud_mode(python, provider, decision, None, true, false, Mode::Guide)
+}
+
+pub fn start_cloud_drive(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    app: crate::private_apps::PrivateApp,
+    capture: CaptureDecision,
+    actions: CaptureDecision,
+) -> Result<DesktopWorker, String> {
+    if capture != CaptureDecision::Approved || actions != CaptureDecision::Approved {
+        return Err("private Drive needs separate capture and action approvals".into());
+    }
+    start_cloud_mode(python, provider, capture, Some(app.scope()?), true, false, Mode::Drive)
+}
+
+struct ElementOnlyInput;
+
+impl freefall_client_core::backend::Input for ElementOnlyInput {
+    fn name(&self) -> &'static str {
+        "win32-uia-only"
+    }
+
+    fn post(
+        &mut self,
+        _events: &[freefall_client_core::plan::PlannedEvent],
+        _mode: Mode,
+        _target: Option<freefall_client_core::privacy::TargetBinding>,
+    ) -> Result<&'static str, String> {
+        Err("raw input is disabled in private background preview".into())
+    }
+}
+
+fn start_cloud_mode(
+    python: PathBuf,
+    provider: crate::desktop_provider::PreparedProvider,
+    decision: CaptureDecision,
+    private_scope: Option<CaptureScope>,
+    capture: bool,
+    launch_only: bool,
+    mode: Mode,
+) -> Result<DesktopWorker, String> {
+    if mode == Mode::Guide && (!capture || private_scope.is_some()) {
+        return Err("guide requires full-display capture and no action mode".into());
+    }
+    if matches!(mode, Mode::Background | Mode::Drive)
+        && (!capture || private_scope.as_ref().and_then(CaptureScope::binding).is_none())
+    {
+        return Err("acting mode requires real private capture".into());
+    }
     if decision != CaptureDecision::Approved {
         return Err("cloud sharing was not approved".into());
     }
@@ -242,7 +333,7 @@ fn start_cloud(
             CaptureScope::Private { name, .. } => Some(name.as_str()),
             _ => None,
         };
-        let owner = OwnedBrain::spawn_cloud(&python, port, &provider, launch_only, private_app)?;
+        let owner = OwnedBrain::spawn_cloud(&python, port, &provider, launch_only, private_app, mode)?;
         let transport = owner.into_transport(STARTUP_BUDGET, cancelled)?;
         if cancelled() {
             return Err("desktop startup cancelled".into());
@@ -257,6 +348,20 @@ fn start_cloud(
                 backends.probe = Box::new(win::probe::WinProbe);
             }
             backends.capture = Box::new(win::capture::WinCapture::primary_only(scope.binding())?);
+            if matches!(mode, Mode::Background | Mode::Drive) {
+                backends.ax = Box::new(if mode == Mode::Drive {
+                    win::ax::WinAx::new_for_drive()?
+                } else {
+                    win::ax::WinAx::new()?
+                });
+                backends.input = if mode == Mode::Drive {
+                    Box::new(win::input::PrivateDriveInput::new(
+                        scope.binding().ok_or("private target required")?,
+                    ))
+                } else {
+                    Box::new(ElementOnlyInput)
+                };
+            }
             let monitor = win::monitor::Monitor::start()?;
             Box::new(move || monitor.drain())
         } else {
@@ -265,7 +370,20 @@ fn start_cloud(
         if cancelled() {
             return Err("desktop startup cancelled".into());
         }
-        let session = DesktopSession::start(transport, backends, Mode::DryRun, scope, decision, monitor)?;
+        let session = match mode {
+            Mode::Background => DesktopSession::start_background(
+                transport,
+                backends,
+                scope,
+                decision,
+                CaptureDecision::Approved,
+                monitor,
+            )?,
+            Mode::Drive => {
+                DesktopSession::start_drive(transport, backends, scope, decision, CaptureDecision::Approved, monitor)?
+            }
+            _ => DesktopSession::start(transport, backends, mode, scope, decision, monitor)?,
+        };
         Ok((session, apartment))
     })
 }

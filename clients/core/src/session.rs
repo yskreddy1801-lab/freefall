@@ -72,6 +72,9 @@ pub struct Client<T: Transport> {
     in_flight: Vec<String>,
     stopped: bool,
     audio_enabled: bool,
+    guide_marks: bool,
+    interactive_confirm: bool,
+    pending_confirm: Option<(String, Instant)>,
     voice_sink: Option<VoiceSink>,
     /// The OS user-input monitor (low-level hooks on Windows), polled between
     /// brain messages and before every command, so takeover and Esc twice
@@ -104,6 +107,9 @@ impl<T: Transport> Client<T> {
             in_flight: Vec::new(),
             stopped: false,
             audio_enabled: false,
+            guide_marks: false,
+            interactive_confirm: false,
+            pending_confirm: None,
             voice_sink: None,
             monitor: None,
             log: Vec::new(),
@@ -111,6 +117,52 @@ impl<T: Transport> Client<T> {
             labels: Vec::new(),
             results: Vec::new(),
         }
+    }
+
+    /// Enable read-only legacy Guide marks for a native full-display renderer.
+    pub fn enable_guide_marks(&mut self) -> Result<(), String> {
+        if self.cfg.mode != Mode::Guide || self.cfg.scope.binding().is_some() || self.session.is_some() {
+            return Err("guide marks require a new full-display Guide session".into());
+        }
+        self.guide_marks = true;
+        Ok(())
+    }
+
+    /// Interactive confirmations are opt-in for the native acting UI only.
+    pub fn enable_interactive_confirm(&mut self) -> Result<(), String> {
+        if self.session.is_some() || !matches!(self.cfg.mode, Mode::Background | Mode::Drive) {
+            return Err("interactive confirmation requires a new acting session".into());
+        }
+        self.interactive_confirm = true;
+        Ok(())
+    }
+
+    fn send_confirmation(&mut self, confirm_id: String, approved: bool) -> Result<(), String> {
+        self.send(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id, approved })
+    }
+
+    pub fn answer_confirmation(&mut self, id: &str, approved: bool) -> Result<(), String> {
+        let Some((pending, deadline)) = self.pending_confirm.as_ref() else {
+            return Ok(());
+        };
+        if pending != id {
+            return Ok(());
+        }
+        let approved = approved && Instant::now() < *deadline && self.require_active().is_ok();
+        let (pending, _) = self.pending_confirm.take().expect("matched pending confirmation");
+        self.send_confirmation(pending, approved)
+    }
+
+    fn expire_confirmation(&mut self) -> Result<(), String> {
+        if self
+            .pending_confirm
+            .as_ref()
+            .is_some_and(|(_, deadline)| Instant::now() >= *deadline)
+        {
+            let (id, _) = self.pending_confirm.take().expect("expired confirmation");
+            self.send_confirmation(id, false)?;
+        }
+        Ok(())
     }
 
     pub fn now(&self) -> f64 {
@@ -144,6 +196,9 @@ impl<T: Transport> Client<T> {
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        }
+        if self.guide_marks && self.cfg.mode == Mode::Guide {
+            capabilities.push("draw.windows".into());
         }
         let create = SessionCreate {
             client: self.cfg.client_name.clone(),
@@ -246,6 +301,7 @@ impl<T: Transport> Client<T> {
             return Ok(());
         }
         self.stopped = true;
+        self.pending_confirm = None;
         self.audio_enabled = false;
         self.voice_sink = None;
         let released = self.release_input();
@@ -356,6 +412,7 @@ impl<T: Transport> Client<T> {
 
     /// Receive and handle at most one message.
     pub fn pump(&mut self, timeout: Duration) -> Result<Option<BrainEvent>, String> {
+        self.expire_confirmation()?;
         let text = match self.t.recv(timeout)? {
             None => return Ok(None),
             Some(Incoming::Binary(bytes)) => {
@@ -375,6 +432,15 @@ impl<T: Transport> Client<T> {
         };
         let event = BrainEvent::parse(&text)?;
         self.handle(&event)?;
+        if let BrainEvent::ConfirmRequest(request) = &event {
+            if !self
+                .pending_confirm
+                .as_ref()
+                .is_some_and(|(id, _)| id == &request.confirm_id)
+            {
+                return Ok(None);
+            }
+        }
         Ok(Some(event))
     }
 
@@ -409,15 +475,22 @@ impl<T: Transport> Client<T> {
                 self.send(ev::COMMAND_RESULTS, &CommandResults { results })?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
-                self.log.push(format!("confirm {:?}: {}", approved, r.summary));
-                self.send(
-                    ev::CONFIRM_REPLY,
-                    &ConfirmReply {
-                        confirm_id: r.confirm_id.clone(),
-                        approved,
-                    },
-                )?;
+                if self.interactive_confirm
+                    && self.require_active().is_ok()
+                    && self.pending_confirm.is_none()
+                    && r.countdown_s.is_finite()
+                    && r.countdown_s > 0.0
+                    && !r.confirm_id.is_empty()
+                    && r.confirm_id.len() <= 128
+                    && r.summary.len() <= 4096
+                {
+                    let deadline = Instant::now() + Duration::from_secs_f64(r.countdown_s.min(55.0));
+                    self.pending_confirm = Some((r.confirm_id.clone(), deadline));
+                } else {
+                    let approved =
+                        !self.interactive_confirm && self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                    self.send_confirmation(r.confirm_id.clone(), approved)?;
+                }
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
@@ -482,6 +555,23 @@ impl<T: Transport> Client<T> {
         }
         if self.guard.tripped().is_some() {
             return Err("bad_command: capture scope invalidated".into());
+        }
+        if self.pending_confirm.is_some() {
+            return Err("waiting for user confirmation".into());
+        }
+        if self.guide_marks && self.cfg.mode == Mode::Guide {
+            if c.mode.is_some_and(|mode| mode != Mode::Guide) {
+                return Err("guide mode mismatch".into());
+            }
+            let mapping = c
+                .frame_seq
+                .or(c.seq)
+                .and_then(|seq| self.frames.iter().find(|(s, _)| *s == seq).map(|(_, m)| *m));
+            match crate::guide::mark(&c.line, mapping)? {
+                Some(crate::guide::Mark::Clear) => return Ok(json!({"via":"guide-preview","guide_clear":true})),
+                Some(mark) => return Ok(json!({"via":"guide-preview","guide_mark":mark})),
+                None => {}
+            }
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
         if !line.posts_input() {
@@ -702,5 +792,62 @@ impl<T: Transport> Client<T> {
 impl<T: Transport> Drop for Client<T> {
     fn drop(&mut self) {
         let _ = self.release_input();
+    }
+}
+
+#[cfg(test)]
+mod interactive_confirmation_tests {
+    use super::*;
+    use crate::fakes;
+    use crate::transport::mem_pair;
+
+    #[test]
+    fn approval_matches_pending_id_and_expires() {
+        let (transport, mut peer) = mem_pair();
+        let (backends, _) = fakes::backends(None);
+        let mut cfg = ClientConfig::new("test");
+        cfg.mode = Mode::Background;
+        let mut client = Client::new(cfg, transport, backends);
+        client.enable_interactive_confirm().unwrap();
+        client.session = Some("test".into());
+        let request = |id: &str| {
+            BrainEvent::ConfirmRequest(ConfirmRequest {
+                confirm_id: id.into(),
+                cmd_id: None,
+                summary: "Test approval".into(),
+                countdown_s: 60.0,
+            })
+        };
+        client.handle(&request("first")).unwrap();
+        client.answer_confirmation("wrong", true).unwrap();
+        assert!(client.pending_confirm.is_some());
+        assert!(peer.recv(Duration::from_millis(1)).unwrap().is_none());
+        client.answer_confirmation("first", true).unwrap();
+        let Some(Incoming::Text(reply)) = peer.recv(Duration::from_millis(100)).unwrap() else {
+            panic!("missing confirmation reply");
+        };
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["data"]["confirm_id"], "first");
+        assert_eq!(reply["data"]["approved"], true);
+        client.answer_confirmation("first", true).unwrap();
+        assert!(peer.recv(Duration::from_millis(1)).unwrap().is_none());
+
+        client.handle(&request("second")).unwrap();
+        client.pending_confirm.as_mut().unwrap().1 = Instant::now() - Duration::from_secs(1);
+        client.answer_confirmation("second", true).unwrap();
+        let Some(Incoming::Text(reply)) = peer.recv(Duration::from_millis(100)).unwrap() else {
+            panic!("missing expired reply");
+        };
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["data"]["approved"], false);
+        client.handle(&request("third")).unwrap();
+        client.stop().unwrap();
+        assert!(client.pending_confirm.is_none());
+        client.answer_confirmation("third", true).unwrap();
+        assert!(matches!(
+            peer.recv(Duration::from_millis(100)).unwrap(),
+            Some(Incoming::Text(_))
+        ));
+        assert!(peer.recv(Duration::from_millis(1)).unwrap().is_none());
     }
 }

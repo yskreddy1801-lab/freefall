@@ -44,6 +44,15 @@ fn owned_by(h: HWND, target: TargetBinding) -> bool {
     !h.0.is_null() && probe::pid_of(h) == target.pid && probe::start_time(target.pid) == Some(target.start_time)
 }
 
+/// Shared by both HID and UI Automation actions in the private Drive route.
+pub(super) fn require_foreground(target: TargetBinding) -> Result<(), String> {
+    // SAFETY: a read-only query, including PID/start-time validation.
+    if !owned_by(unsafe { GetForegroundWindow() }, target) {
+        return Err("bring the approved target to the foreground".into());
+    }
+    Ok(())
+}
+
 /// The target's control that takes keys: the thread's focus window; when
 /// that is null (the app is in the background, so Windows reports no
 /// focus), the caret's window, then the thread's active window, then the
@@ -302,5 +311,57 @@ impl WinInput {
             return Err(format!("input: Windows blocked releasing {}", names.join(", ")));
         }
         Ok(names)
+    }
+}
+
+/// Product Drive policy: private process, foreground, one discrete batch.
+/// The legacy input backend remains available for its existing diagnostics.
+pub struct PrivateDriveInput {
+    inner: WinInput,
+    target: TargetBinding,
+}
+
+impl PrivateDriveInput {
+    pub fn new(target: TargetBinding) -> Self {
+        Self {
+            inner: WinInput::default(),
+            target,
+        }
+    }
+}
+
+impl Input for PrivateDriveInput {
+    fn name(&self) -> &'static str {
+        "win32-private-drive"
+    }
+
+    fn post(
+        &mut self,
+        events: &[PlannedEvent],
+        mode: Mode,
+        target: Option<TargetBinding>,
+    ) -> Result<&'static str, String> {
+        if mode != Mode::Drive || target != Some(self.target) {
+            return Err("private Drive target mismatch".into());
+        }
+        crate::private_drive::validate(events)?;
+        require_foreground(self.target)?;
+        if crate::private_drive::requires_keyboard_focus(events) {
+            super::ax::require_safe_keyboard_focus(self.target)?;
+        }
+        require_foreground(self.target)?;
+        self.inner.post(events, mode, target)
+    }
+
+    fn held(&self) -> Vec<String> {
+        self.inner.held()
+    }
+
+    fn release_all(&mut self) -> Result<Vec<String>, String> {
+        self.inner.release_all()
+    }
+
+    fn let_go(&mut self) -> Result<Vec<String>, String> {
+        self.inner.let_go()
     }
 }

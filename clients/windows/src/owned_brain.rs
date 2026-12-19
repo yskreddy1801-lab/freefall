@@ -77,7 +77,7 @@ fn matches_endpoint(address: u32, port: u32, endpoint: SocketAddrV4) -> bool {
 }
 
 /// Check the reverse tuple (server-side established socket), not just a listener.
-fn owns_connection(stream: &TcpStream, pid: u32) -> Result<(), String> {
+pub fn owns_connection(stream: &TcpStream, pid: u32) -> Result<(), String> {
     let (SocketAddr::V4(client), SocketAddr::V4(server)) = (
         stream.local_addr().map_err(|e| e.to_string())?,
         stream.peer_addr().map_err(|e| e.to_string())?,
@@ -145,9 +145,11 @@ impl OwnedBrain {
         port: u16,
         provider: &crate::desktop_provider::PreparedProvider,
         fixture: bool,
+        screen: bool,
     ) -> Result<Self, String> {
         let token = credential()?;
-        let child = BrainProcess::spawn_realtime(python, port, &token, provider, fixture).map_err(|e| e.to_string())?;
+        let child =
+            BrainProcess::spawn_realtime(python, port, &token, provider, fixture, screen).map_err(|e| e.to_string())?;
         Ok(Self { child, token, port })
     }
 
@@ -157,9 +159,10 @@ impl OwnedBrain {
         provider: &crate::desktop_provider::PreparedProvider,
         launch_only: bool,
         private_app: Option<&str>,
+        mode: freefall_client_core::protocol::Mode,
     ) -> Result<Self, String> {
         let token = credential()?;
-        let child = BrainProcess::spawn_cloud(python, port, &token, provider, launch_only, private_app)
+        let child = BrainProcess::spawn_cloud(python, port, &token, provider, launch_only, private_app, mode)
             .map_err(|e| e.to_string())?;
         Ok(Self { child, token, port })
     }

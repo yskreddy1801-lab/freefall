@@ -1,4 +1,4 @@
-//! Native Live window. Explicit audio-only cloud mode; no screen sharing.
+//! Native Live window. Audio and primary-display sharing require separate approval.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(not(windows))]
@@ -10,9 +10,10 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let screen = args.first().is_some_and(|flag| flag == "--cloud-vault-screen");
     let (python, local_device, cloud) = match args.as_slice() {
         [flag, python] if flag == "--fixture" || flag == "--local-device" => (python, flag == "--local-device", None),
-        [flag, python, model] if flag == "--cloud-vault" => {
+        [flag, python, model] if flag == "--cloud-vault" || flag == "--cloud-vault-screen" => {
             let Some(model) = model.to_str() else {
                 std::process::exit(2);
             };
@@ -24,7 +25,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: freefall-live-window --fixture | --local-device ABSOLUTE_PYTHON | --cloud-vault ABSOLUTE_PYTHON openai-realtime:MODEL"
+                "usage: freefall-live-window --fixture | --local-device ABSOLUTE_PYTHON | --cloud-vault | --cloud-vault-screen ABSOLUTE_PYTHON openai-realtime:MODEL"
             );
             std::process::exit(2);
         }
@@ -34,7 +35,7 @@ fn main() {
         eprintln!("absolute trusted Python executable required");
         std::process::exit(2);
     }
-    if let Err(error) = app::run(python, local_device, cloud) {
+    if let Err(error) = app::run(python, local_device, cloud, screen) {
         eprintln!("local Live window: {error}");
         std::process::exit(1);
     }
@@ -47,18 +48,27 @@ mod app {
 
     use freefall_windows::audio::AudioConsent;
     use freefall_windows::desktop_provider::PreparedProvider;
+    use freefall_windows::desktop_session::CaptureDecision;
     use freefall_windows::live_window::LiveWindow;
+    use freefall_windows::win::companion_hud::{CompanionHud, CompanionState};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    use windows::Win32::System::RemoteDesktop::{
+        NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        EnableWindow, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_F11,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_MULTILINE,
         ES_READONLY, GetDlgItem, GetForegroundWindow, GetMessageW, HMENU, IDC_ARROW, IDYES, IsDialogMessageW,
-        KillTimer, LoadCursorW, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW, PostQuitMessage,
-        RegisterClassW, SW_SHOW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
-        WM_ACTIVATE, WM_CANCELMODE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION,
-        WS_CHILD, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+        KillTimer, LoadCursorW, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW, PBT_APMRESUMEAUTOMATIC,
+        PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PostQuitMessage, RegisterClassW, SW_SHOW, SetTimer, SetWindowTextW,
+        ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CANCELMODE, WM_CLOSE, WM_COMMAND,
+        WM_DESTROY, WM_HOTKEY, WM_POWERBROADCAST, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_BORDER, WS_CAPTION,
+        WS_CHILD, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK,
+        WTS_SESSION_LOGOFF,
     };
     use windows::core::{PCWSTR, w};
 
@@ -66,6 +76,27 @@ mod app {
     const STOP: i32 = 102;
     const STATUS: i32 = 103;
     const TRANSCRIPT: i32 = 104;
+    const BACKGROUND: i32 = 105;
+    const STOP_HOTKEY: i32 = 106;
+
+    fn background_available(cloud: bool, screen: bool, notifications: bool) -> bool {
+        cloud && !screen && notifications
+    }
+
+    fn cancel_on_focus_loss(background: bool, foreground: bool) -> bool {
+        !background && !foreground
+    }
+
+    fn revoke_on_session_event(event: u32) -> bool {
+        matches!(
+            event,
+            WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT | WTS_SESSION_LOCK | WTS_SESSION_LOGOFF
+        )
+    }
+
+    fn revoke_on_power_event(event: u32) -> bool {
+        matches!(event, PBT_APMSUSPEND | PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND)
+    }
 
     #[derive(Default)]
     struct Ui {
@@ -73,9 +104,14 @@ mod app {
         python: PathBuf,
         local_device: bool,
         cloud: Option<String>,
+        screen: bool,
         prompting: bool,
         revoked: bool,
         closing: bool,
+        notifications: bool,
+        background: bool,
+        hotkey: bool,
+        hud: CompanionHud,
     }
 
     thread_local! {
@@ -87,18 +123,49 @@ mod app {
         ui.session.stop();
     }
 
+    fn release_background(hwnd: HWND, ui: &mut Ui) {
+        ui.background = false;
+        if ui.hotkey {
+            // SAFETY: this identifier is registered only to our owned window.
+            let _ = unsafe { UnregisterHotKey(Some(hwnd), STOP_HOTKEY) };
+            ui.hotkey = false;
+        }
+        let _ = ui.hud.update(None);
+    }
+
+    fn maintain_background(hwnd: HWND, ui: &mut Ui) {
+        if !ui.session.is_busy() {
+            release_background(hwnd, ui);
+        } else if ui.background {
+            let state = if ui.revoked {
+                CompanionState::Stopping
+            } else {
+                CompanionState::BackgroundVoice
+            };
+            if ui.hud.update(Some(state)).is_err() {
+                cancel(ui);
+            }
+        }
+    }
+
     fn render(hwnd: HWND) {
-        let (start, stop, status, transcript) = UI.with_borrow(|ui| {
+        let (start, stop, background, status, transcript) = UI.with_borrow(|ui| {
+            let start = !ui.closing && !ui.prompting && !ui.session.is_busy();
             (
-                !ui.closing && !ui.prompting && !ui.session.is_busy(),
+                start,
                 ui.session.is_busy() || ui.prompting,
-                ui.session.status.clone(),
+                start && background_available(ui.cloud.is_some(), ui.screen, ui.notifications),
+                if ui.background {
+                    format!("Background microphone — Ctrl+Alt+F11 stops. {}", ui.session.status)
+                } else {
+                    ui.session.status.clone()
+                },
                 ui.session.transcript.clone(),
             )
         });
         // SAFETY: only our own child controls, no state borrow across calls.
         unsafe {
-            for (id, enabled) in [(START, start), (STOP, stop)] {
+            for (id, enabled) in [(START, start), (STOP, stop), (BACKGROUND, background)] {
                 if let Ok(child) = GetDlgItem(Some(hwnd), id) {
                     let _ = EnableWindow(child, enabled);
                 }
@@ -118,7 +185,7 @@ mod app {
             MessageBoxW(
                 Some(hwnd),
                 text,
-                w!("Freefall Live consent"),
+                w!("SaiVa AI Live consent"),
                 MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
             ) == IDYES
         }
@@ -130,18 +197,23 @@ mod app {
             render(hwnd);
             return;
         }
-        if id != START {
+        if id != START && id != BACKGROUND {
             return;
         }
+        let background = id == BACKGROUND;
         let selection = UI.with_borrow_mut(|ui| {
-            if ui.closing || ui.prompting || ui.session.is_busy() {
+            if ui.closing
+                || ui.prompting
+                || ui.session.is_busy()
+                || (background && !background_available(ui.cloud.is_some(), ui.screen, ui.notifications))
+            {
                 return None;
             }
             ui.prompting = true;
             ui.revoked = false;
-            Some((ui.python.clone(), ui.local_device, ui.cloud.clone()))
+            Some((ui.python.clone(), ui.local_device, ui.cloud.clone(), ui.screen))
         });
-        let Some((python, device, cloud)) = selection else {
+        let Some((python, device, cloud, screen)) = selection else {
             return;
         };
         render(hwnd);
@@ -161,9 +233,12 @@ mod app {
             None
         };
         let cloud_consent = provider.as_ref().and_then(|p| p.live_disclosure().ok()).map(|text| {
-            let message = format!(
-                "{text} Up to five seconds of microphone capture. Use headphones. Stop or leave this window to cancel."
-            );
+            let focus_notice = if background {
+                "Background listening requires separate approval."
+            } else {
+                "Stop or leave this window to cancel."
+            };
+            let message = format!("{text} Up to five minutes of microphone capture. Use headphones. {focus_notice}");
             message.encode_utf16().chain(Some(0)).collect::<Vec<_>>()
         });
         let mic = if let Some(wide) = cloud_consent.as_ref() {
@@ -188,7 +263,11 @@ mod app {
             && ((!device && provider.is_none())
                 || approval(
                     hwnd,
-                    if provider.is_some() {
+                    if provider.is_some() && background {
+                        w!(
+                            "Play OpenAI Realtime voice responses through the default speakers? Nearby people may hear them. Stop cancels; background capture requires separate approval."
+                        )
+                    } else if provider.is_some() {
                         w!(
                             "Play OpenAI Realtime voice responses through the default speakers? Nearby people may hear them. Stop or leaving the window cancels."
                         )
@@ -198,18 +277,77 @@ mod app {
                         )
                     },
                 ));
+        let screen_approved = !screen
+            || (mic
+                && speaker
+                && UI.with_borrow(|ui| !ui.revoked && !ui.closing)
+                && approval(
+                    hwnd,
+                    w!(
+                        "Also share the ENTIRE primary display with OpenAI every five seconds for this Live session? Visible sensitive information may be transmitted and billed. No computer actions. Previously sent data cannot be recalled. Stop or leave this window to cancel. Approve screen sharing?"
+                    ),
+                ));
+        let background_approved = !background
+            || (mic
+                && speaker
+                && screen_approved
+                && UI.with_borrow(|ui| !ui.revoked && !ui.closing)
+                && approval(
+                    hwnd,
+                    w!(
+                        "Allow the microphone to continue sending audio to OpenAI for this session when other apps are in front? No screen sharing or computer tools. Up to five minutes. Nearby speech may be transmitted and billed. A topmost indicator stays visible. Stop, Ctrl+Alt+F11, locking Windows, disconnecting, sleep or closing the app cancels. Start background audio?"
+                    ),
+                ));
         let foreground = unsafe { GetForegroundWindow() } == hwnd;
         UI.with_borrow_mut(|ui| {
             ui.prompting = false;
-            if mic && speaker && !ui.revoked && !ui.closing && foreground {
+            if mic && speaker && screen_approved && background_approved && !ui.revoked && !ui.closing && foreground {
+                if background {
+                    // Fail closed if the session-change notification, emergency stop key, or
+                    // persistent microphone indicator is unavailable. Register only for this session.
+                    if !background_available(ui.cloud.is_some(), ui.screen, ui.notifications) {
+                        ui.session.status = "Background microphone is unavailable. No device opened.".into();
+                        return;
+                    }
+                    let registered = unsafe {
+                        RegisterHotKey(
+                            Some(hwnd),
+                            STOP_HOTKEY,
+                            MOD_ALT | MOD_CONTROL | MOD_NOREPEAT,
+                            u32::from(VK_F11.0),
+                        )
+                    }
+                    .is_ok();
+                    if !registered {
+                        ui.session.status = "Stop shortcut unavailable. No device opened.".into();
+                        return;
+                    }
+                    ui.hotkey = true;
+                    if ui.hud.update(Some(CompanionState::BackgroundVoice)).is_err() {
+                        release_background(hwnd, ui);
+                        ui.session.status = "Microphone indicator unavailable. No device opened.".into();
+                        return;
+                    }
+                    ui.background = true;
+                }
                 let result = if let Some(provider) = provider {
-                    ui.session
-                        .start_cloud(python, provider, AudioConsent::Approved, AudioConsent::Approved)
+                    ui.session.start_cloud(
+                        python,
+                        provider,
+                        AudioConsent::Approved,
+                        AudioConsent::Approved,
+                        if screen {
+                            CaptureDecision::Approved
+                        } else {
+                            CaptureDecision::Denied
+                        },
+                    )
                 } else {
                     ui.session
                         .start(python, device, AudioConsent::Approved, AudioConsent::Approved)
                 };
                 if result.is_err() {
+                    release_background(hwnd, ui);
                     ui.session.status = "Could not start approved Live session.".into();
                 }
             } else {
@@ -228,10 +366,11 @@ mod app {
             WM_TIMER => {
                 let foreground = unsafe { GetForegroundWindow() } == hwnd;
                 let close = UI.with_borrow_mut(|ui| {
-                    if ui.session.is_busy() && !foreground {
+                    if ui.session.is_busy() && cancel_on_focus_loss(ui.background, foreground) {
                         cancel(ui);
                     }
                     ui.session.poll();
+                    maintain_background(hwnd, ui);
                     ui.closing && !ui.prompting && !ui.session.is_busy()
                 });
                 if close {
@@ -243,15 +382,31 @@ mod app {
             }
             WM_ACTIVATE if wp.0 & 0xffff == 0 => {
                 UI.with_borrow_mut(|ui| {
-                    if ui.session.is_busy() {
+                    if ui.session.is_busy() && cancel_on_focus_loss(ui.background, false) {
                         cancel(ui);
                     }
                 });
                 LRESULT(0)
             }
+            WM_HOTKEY if wp.0 == STOP_HOTKEY as usize => {
+                UI.with_borrow_mut(|ui| {
+                    if ui.hotkey {
+                        cancel(ui);
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_WTSSESSION_CHANGE if revoke_on_session_event(wp.0 as u32) => {
+                UI.with_borrow_mut(cancel);
+                LRESULT(0)
+            }
+            WM_POWERBROADCAST if revoke_on_power_event(wp.0 as u32) => {
+                UI.with_borrow_mut(cancel);
+                LRESULT(1)
+            }
             WM_CANCELMODE => {
                 UI.with_borrow_mut(|ui| {
-                    if ui.session.is_busy() {
+                    if ui.session.is_busy() && !ui.background {
                         cancel(ui);
                     }
                 });
@@ -265,7 +420,15 @@ mod app {
                 LRESULT(0)
             }
             WM_DESTROY => {
-                UI.with_borrow_mut(cancel);
+                UI.with_borrow_mut(|ui| {
+                    cancel(ui);
+                    release_background(hwnd, ui);
+                    if ui.notifications {
+                        // SAFETY: remove our own registration before destruction.
+                        let _ = unsafe { WTSUnRegisterSessionNotification(hwnd) };
+                        ui.notifications = false;
+                    }
+                });
                 unsafe {
                     let _ = KillTimer(Some(hwnd), 1);
                     PostQuitMessage(0);
@@ -276,12 +439,13 @@ mod app {
         }
     }
 
-    pub fn run(python: PathBuf, local_device: bool, cloud: Option<String>) -> windows::core::Result<()> {
+    pub fn run(python: PathBuf, local_device: bool, cloud: Option<String>, screen: bool) -> windows::core::Result<()> {
         let external = cloud.is_some();
         UI.with_borrow_mut(|ui| {
             ui.python = python;
             ui.local_device = local_device;
             ui.cloud = cloud;
+            ui.screen = screen;
         });
         // SAFETY: all windows and controls are owned by this UI thread.
         unsafe {
@@ -299,10 +463,12 @@ mod app {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                if external {
-                    w!("Freefall — OpenAI Realtime audio only")
+                if screen {
+                    w!("SaiVa AI — OpenAI Realtime voice and screen")
+                } else if external {
+                    w!("SaiVa AI — OpenAI Realtime audio only")
                 } else {
-                    w!("Freefall — local Live diagnostic")
+                    w!("SaiVa AI — local Live diagnostic")
                 },
                 WS_CAPTION | WS_SYSMENU,
                 120,
@@ -314,10 +480,23 @@ mod app {
                 Some(instance.into()),
                 None,
             )?;
+            // Availability is deliberately conditional: without Windows session
+            // revocation notifications, foreground Live remains available.
+            let notifications = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION).is_ok();
+            UI.with_borrow_mut(|ui| {
+                ui.notifications = notifications;
+                if external && !screen && !notifications {
+                    ui.session.status =
+                        "Background mode unavailable: Windows session notifications. Start Live remains available."
+                            .into();
+                }
+            });
             for (class, text, id, x, y, width, height, style) in [
                 (
                     w!("STATIC"),
-                    if external {
+                    if screen {
+                        w!("EXTERNAL AUDIO + PRIMARY DISPLAY — no computer actions")
+                    } else if external {
                         w!("EXTERNAL AUDIO — OpenAI Realtime; no screen or tools")
                     } else if local_device {
                         w!("LOCAL DEVICE TEST — microphone + quiet synthetic tones")
@@ -338,7 +517,7 @@ mod app {
                     START,
                     16,
                     114,
-                    190,
+                    142,
                     34,
                     WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                 ),
@@ -346,9 +525,19 @@ mod app {
                     w!("BUTTON"),
                     w!("Stop"),
                     STOP,
-                    222,
+                    168,
                     114,
-                    160,
+                    100,
+                    34,
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                ),
+                (
+                    w!("BUTTON"),
+                    w!("Start background audio"),
+                    BACKGROUND,
+                    278,
+                    114,
+                    260,
                     34,
                     WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                 ),
@@ -360,10 +549,14 @@ mod app {
                     166,
                     570,
                     145,
-                    WS_BORDER.0 | WS_TABSTOP.0 | ES_MULTILINE as u32 | ES_READONLY as u32,
+                    WS_BORDER.0
+                        | WS_TABSTOP.0
+                        | windows::Win32::UI::WindowsAndMessaging::WS_VSCROLL.0
+                        | ES_MULTILINE as u32
+                        | ES_READONLY as u32,
                 ),
             ] {
-                CreateWindowExW(
+                let control = CreateWindowExW(
                     WINDOW_EX_STYLE(0),
                     class,
                     text,
@@ -377,6 +570,10 @@ mod app {
                     None,
                     None,
                 )?;
+                freefall_windows::win::ui::apply_font(control);
+                if id == BACKGROUND && (!external || screen) {
+                    let _ = ShowWindow(control, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+                }
             }
             render(hwnd);
             if SetTimer(Some(hwnd), 1, 100, None) == 0 {
@@ -389,8 +586,10 @@ mod app {
             loop {
                 let result = GetMessageW(&mut msg, None, 0, 0).0;
                 if result == -1 {
+                    let error = windows::core::Error::from_thread();
                     UI.with_borrow_mut(cancel);
-                    return Err(windows::core::Error::from_thread());
+                    let _ = DestroyWindow(hwnd);
+                    return Err(error);
                 }
                 if result == 0 {
                     break;
@@ -402,5 +601,38 @@ mod app {
             }
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn background_requires_cloud_audio_only_and_session_notifications() {
+            assert!(background_available(true, false, true));
+            assert!(!background_available(false, false, true));
+            assert!(!background_available(true, true, true));
+            assert!(!background_available(true, false, false));
+        }
+
+        #[test]
+        fn foreground_loss_and_windows_session_events_are_distinct_revocation_paths() {
+            assert!(cancel_on_focus_loss(false, false));
+            assert!(!cancel_on_focus_loss(false, true));
+            assert!(!cancel_on_focus_loss(true, false));
+            for event in [
+                WTS_CONSOLE_DISCONNECT,
+                WTS_REMOTE_DISCONNECT,
+                WTS_SESSION_LOCK,
+                WTS_SESSION_LOGOFF,
+            ] {
+                assert!(revoke_on_session_event(event));
+            }
+            assert!(!revoke_on_session_event(0));
+            for event in [PBT_APMSUSPEND, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND] {
+                assert!(revoke_on_power_event(event));
+            }
+            assert!(!revoke_on_power_event(0));
+        }
     }
 }

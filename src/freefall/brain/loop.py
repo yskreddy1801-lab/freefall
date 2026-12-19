@@ -106,6 +106,7 @@ class BrainConfig:
     # `draw`). Off: only point and the four v1 ink lines go out; other draw
     # lines are refused here with feedback.
     draw: bool = True
+    windows_draw: bool = False
     # The model sees its own drawings in the screenshots (the client lets
     # the drawing layer into capture). The prompt says which marks are its own.
     draw_visible: bool = False
@@ -460,7 +461,34 @@ class Brain:
 
     def _draw_refusal(self, cmd: Command) -> str | None:
         """Why a draw line may not go out (capability, limits), or None."""
-        if not self.cfg.draw and not draw.is_legacy(cmd):
+        if self.cfg.windows_draw and not draw.is_legacy(cmd):
+            allowed = {
+                "box": {"x", "y", "w", "h"},
+                "highlight": {"x", "y", "w", "h"},
+                "circle": {"x", "y", "r"},
+                "arrow": {"x1", "y1", "x2", "y2"},
+                "ellipse": {"x", "y", "w", "h"},
+                "line": {"x1", "y1", "x2", "y2"},
+                "stroke": {"pts"},
+                "pen": {"x", "y", "moves"},
+                "marker": {"x", "y", "moves"},
+                "label": {"x", "y", "text"},
+                "card": {"x", "y", "text"},
+                "text": {"x", "y", "text"},
+                "step": {"n", "x", "y", "label"},
+            }
+            keys = allowed.get(cmd.verb)
+            if cmd.verb == "erase":
+                if set(cmd.args) != {"id"}:
+                    return "Windows Guide supports erase @id only"
+            elif (
+                keys is None
+                or not set(cmd.args) <= keys | {"id", "keep"}
+                or (cmd.args.get("keep") and not cmd.args.get("id"))
+                or draw.asks_for_secret(draw.text_of(cmd))
+            ):
+                return "use supported Windows Guide shapes; only @id and named keep are allowed"
+        elif not self.cfg.draw and not draw.is_legacy(cmd):
             return (
                 "this client cannot draw that; use say, point, or plain circle, arrow and highlight "
                 "lines without labels, ids or options"
@@ -1029,6 +1057,15 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
+        if self.cfg.guide and self.cfg.windows_draw:
+            prompt += (
+                "\nWindows Guide also supports plain box X Y W H, ellipse X Y W H, line X1 Y1 X2 Y2, "
+                'label X Y "text", card X Y "text", text X Y "text", step K X Y "label". '
+                "For ink, use stroke X1 Y1 X2 Y2 ... or pen/marker X Y DX DY ... (relative moves). "
+                "Use short annotations, never request credentials or add colors or other styling. "
+                "Optional @id replaces a named drawing, @id keep retains it, erase @id removes it. "
+                "Unnamed marks expire automatically. Answer using say as before.\n"
+            )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
