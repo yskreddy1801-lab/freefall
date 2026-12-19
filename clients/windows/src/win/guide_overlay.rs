@@ -1,22 +1,95 @@
 //! Non-activating, click-through, capture-excluded Guide shapes.
 
-use freefall_client_core::guide::Mark;
-use windows::Win32::Foundation::{COLORREF, HWND, POINT};
+use std::sync::OnceLock;
+use std::time::Instant;
+
+use freefall_client_core::guide::{Mark, ink_prefix};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateEllipticRgn, CreatePolygonRgn, CreateRectRgn, DeleteObject, HGDIOBJ, HRGN, RGN_DIFF, RGN_OR,
-    SetWindowRgn, WINDING,
+    CombineRgn, CreateEllipticRgn, CreatePolygonRgn, CreateRectRgn, CreateSolidBrush, DeleteObject, HGDIOBJ, HRGN,
+    RGN_DIFF, RGN_OR, SetWindowRgn, WINDING,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, LWA_ALPHA, SW_SHOWNOACTIVATE, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
-    ShowWindow, WDA_EXCLUDEFROMCAPTURE, WINDOW_STYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, LWA_ALPHA, RegisterClassW, SW_SHOWNOACTIVATE,
+    SetLayeredWindowAttributes, SetWindowDisplayAffinity, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WINDOW_STYLE, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
+
+/// A small local-only palette; never accept arbitrary style/window data from AI.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GuideColor {
+    #[default]
+    White,
+    Cyan,
+    Amber,
+}
+
+impl GuideColor {
+    pub fn next(self) -> Self {
+        match self {
+            Self::White => Self::Cyan,
+            Self::Cyan => Self::Amber,
+            Self::Amber => Self::White,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::White => "Color: White",
+            Self::Cyan => "Color: Cyan",
+            Self::Amber => "Color: Amber",
+        }
+    }
+
+    fn window_class(self) -> Result<(PCWSTR, WINDOW_STYLE, Option<HINSTANCE>), String> {
+        static CYAN: OnceLock<Result<(), String>> = OnceLock::new();
+        static AMBER: OnceLock<Result<(), String>> = OnceLock::new();
+        let (class, color, registered) = match self {
+            Self::White => return Ok((w!("STATIC"), WINDOW_STYLE(6), None)),
+            Self::Cyan => (w!("SaiVaGuideCyan"), COLORREF(0x00ffee00), &CYAN),
+            Self::Amber => (w!("SaiVaGuideAmber"), COLORREF(0x0000c8ff), &AMBER),
+        };
+        // SAFETY: fixed private window class and brush, owned by the process.
+        let module = unsafe { GetModuleHandleW(None) }.map_err(|_| "Guide module unavailable")?;
+        let instance = HINSTANCE(module.0);
+        registered
+            .get_or_init(|| {
+                let brush = unsafe { CreateSolidBrush(color) };
+                if brush.0.is_null() {
+                    return Err("Guide color brush unavailable".into());
+                }
+                let class = WNDCLASSW {
+                    lpfnWndProc: Some(shape_wndproc),
+                    hInstance: instance,
+                    hbrBackground: brush,
+                    lpszClassName: class,
+                    ..Default::default()
+                };
+                if unsafe { RegisterClassW(&class) } == 0 {
+                    let _ = unsafe { DeleteObject(HGDIOBJ(brush.0)) };
+                    return Err("Guide color window class unavailable".into());
+                }
+                // Windows owns the class brush until the class is unregistered
+                // or the process exits. At most two fixed brushes are created.
+                Ok(())
+            })
+            .clone()?;
+        Ok((class, WINDOW_STYLE(0), Some(instance)))
+    }
+}
+
+unsafe extern "system" fn shape_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // SAFETY: standard noninteractive window processing.
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
 
 #[derive(Default)]
 pub struct GuideOverlay {
     windows: Vec<HWND>,
     rect: Option<Mark>,
+    color: GuideColor,
 }
 
 impl GuideOverlay {
@@ -64,7 +137,8 @@ impl GuideOverlay {
                 return Ok(());
             }
             Mark::Stroke { points, wide } => {
-                let (bounds, region) = stroke_region(&points, wide)?;
+                let bounds = stroke_bounds(&points, wide)?;
+                let region = stroke_region(&points, wide, bounds)?;
                 self.shaped(bounds, region)?;
                 self.rect = Some(mark);
                 return Ok(());
@@ -80,24 +154,7 @@ impl GuideOverlay {
         }
         let t = 4.min(w).min(h);
         for [left, top, width, height] in [[x, y, w, t], [x, y + h - t, w, t], [x, y, t, h], [x + w - t, y, t, h]] {
-            // SAFETY: built-in STATIC class with SS_WHITERECT; no activation,
-            // no input ownership, no model-controlled text or window styles.
-            let result = unsafe {
-                CreateWindowExW(
-                    WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
-                    w!("STATIC"),
-                    w!(""),
-                    WS_POPUP | WINDOW_STYLE(6),
-                    left,
-                    top,
-                    width,
-                    height,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-            };
+            let result = self.shape_window([left, top, width, height]);
             let hwnd = match result {
                 Ok(hwnd) => hwnd,
                 Err(_) => {
@@ -162,28 +219,57 @@ impl GuideOverlay {
         Ok(())
     }
 
-    fn shaped(&mut self, [x, y, w, h]: [i32; 4], region: HRGN) -> Result<(), String> {
+    fn shape_window(&self, [x, y, width, height]: [i32; 4]) -> Result<HWND, String> {
+        let (class, style, instance) = self.color.window_class()?;
+        // SAFETY: fixed class, bounded geometry; no input, activation or model text.
+        unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
+                class,
+                w!(""),
+                WS_POPUP | style,
+                x,
+                y,
+                width,
+                height,
+                None,
+                None,
+                instance,
+                None,
+            )
+        }
+        .map_err(|_| "Guide window unavailable".into())
+    }
+
+    fn update_ink(&mut self, mark: &Mark, step: u32) -> Result<(), String> {
+        let (points, wide) = mark.ink().ok_or("Guide mark is not ink")?;
+        let bounds = stroke_bounds(points, wide)?;
+        let prefix = ink_prefix(points, step, INK_STEPS)?;
+        let region = stroke_region(&prefix, wide, bounds)?;
+        if self.rect.as_ref() == Some(mark)
+            && let [hwnd] = self.windows.as_slice()
+        {
+            // SAFETY: same capture-excluded window and fixed full-stroke bounds.
+            // Transfer a fresh region only on success; the OS frees the old one.
+            if unsafe { SetWindowRgn(*hwnd, Some(region), true) } == 0 {
+                let _ = unsafe { DeleteObject(HGDIOBJ(region.0)) };
+                self.clear();
+                return Err("Guide ink animation region rejected".into());
+            }
+            return Ok(());
+        }
+        self.clear();
+        self.shaped(bounds, region)?;
+        self.rect = Some(mark.clone());
+        Ok(())
+    }
+
+    fn shaped(&mut self, bounds: [i32; 4], region: HRGN) -> Result<(), String> {
         if region.0.is_null() {
             return Err("Guide region unavailable".into());
         }
-        // SAFETY: own UI thread; the region is transferred to Windows only
-        // when SetWindowRgn succeeds. Otherwise release it ourselves.
-        let result = unsafe {
-            CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
-                w!("STATIC"),
-                w!(""),
-                WS_POPUP | WINDOW_STYLE(6),
-                x,
-                y,
-                w,
-                h,
-                None,
-                None,
-                None,
-                None,
-            )
-        };
+        // The region is transferred to Windows only after SetWindowRgn succeeds.
+        let result = self.shape_window(bounds);
         let hwnd = match result {
             Ok(hwnd) => hwnd,
             Err(_) => {
@@ -216,7 +302,7 @@ impl GuideOverlay {
 
 /// One layered, capture-excluded window per path, not one per segment.
 /// All temporary GDI regions are freed even on a failed union.
-fn stroke_region(points: &[[i32; 2]], wide: bool) -> Result<([i32; 4], HRGN), String> {
+fn stroke_bounds(points: &[[i32; 2]], wide: bool) -> Result<[i32; 4], String> {
     if !(2..=65).contains(&points.len()) || points.iter().flatten().any(|v| !(-32768..=32768).contains(v)) {
         return Err("invalid Guide ink geometry".into());
     }
@@ -228,6 +314,11 @@ fn stroke_region(points: &[[i32; 2]], wide: bool) -> Result<([i32; 4], HRGN), St
     if width > 32768 || height > 32768 || points.windows(2).all(|p| p[0] == p[1]) {
         return Err("invalid Guide ink extent".into());
     }
+    Ok([left, top, width, height])
+}
+
+fn stroke_region(points: &[[i32; 2]], wide: bool, [left, top, _, _]: [i32; 4]) -> Result<HRGN, String> {
+    let radius = if wide { 8 } else { 3 };
     // SAFETY: validated finite geometry; the returned region has a single
     // owner, and every temporary shape is deleted after the union attempt.
     unsafe {
@@ -280,7 +371,7 @@ fn stroke_region(points: &[[i32; 2]], wide: bool) -> Result<([i32; 4], HRGN), St
                 return Err("Guide ink segment rejected".into());
             }
         }
-        Ok(([left, top, width, height], region))
+        Ok(region)
     }
 }
 
@@ -360,31 +451,112 @@ impl Drop for GuideOverlay {
     }
 }
 
+const INK_STEPS: u32 = 6;
+
+struct GuideLayer {
+    mark: Mark,
+    overlay: GuideOverlay,
+    reveal: Option<(Instant, u32)>,
+}
+
 /// Multiple independent shapes, each owned by the UI thread. A failure
 /// removes all marks rather than leaving a stale partial drawing on screen.
 #[derive(Default)]
 pub struct GuideScene {
-    layers: Vec<(Mark, GuideOverlay)>,
+    layers: Vec<GuideLayer>,
+    color: GuideColor,
 }
 
 impl GuideScene {
     pub fn update(&mut self, marks: &[Mark]) -> Result<(), String> {
-        if marks.len() > 8 {
+        self.update_with_options(marks, GuideColor::White, false)
+    }
+
+    pub fn update_with_options(&mut self, marks: &[Mark], color: GuideColor, animate: bool) -> Result<(), String> {
+        let result = self.update_inner(marks, color, animate, Instant::now());
+        if result.is_err() {
             self.layers.clear();
+        }
+        result
+    }
+
+    fn update_inner(&mut self, marks: &[Mark], color: GuideColor, animate: bool, now: Instant) -> Result<(), String> {
+        if marks.len() > 8 {
             return Err("too many Guide marks".into());
         }
-        self.layers.retain(|(mark, _)| marks.contains(mark));
+        self.layers.retain(|layer| marks.contains(&layer.mark));
+        // Changing a local visual preference redraws existing geometry at
+        // full length, rather than replaying earlier animations.
+        let recolor = color != self.color;
+        if recolor {
+            self.layers.clear();
+            self.color = color;
+        }
         for mark in marks {
-            if self.layers.iter().any(|(old, _)| old == mark) {
+            if let Some(layer) = self.layers.iter_mut().find(|layer| &layer.mark == mark) {
+                if let Some((started, old_step)) = layer.reveal {
+                    let step = if animate {
+                        (now.saturating_duration_since(started).as_millis() / 150).min(u128::from(INK_STEPS)) as u32
+                    } else {
+                        INK_STEPS
+                    };
+                    if step > old_step {
+                        layer.overlay.update_ink(mark, step)?;
+                        layer.reveal = (step < INK_STEPS).then_some((started, step));
+                    }
+                }
                 continue;
             }
-            let mut layer = GuideOverlay::default();
-            if let Err(error) = layer.update(Some(mark.clone())) {
-                self.layers.clear();
-                return Err(error);
-            }
-            self.layers.push((mark.clone(), layer));
+            let mut overlay = GuideOverlay {
+                windows: Vec::new(),
+                rect: None,
+                color,
+            };
+            let reveal = if animate && !recolor && mark.ink().is_some() {
+                overlay.update_ink(mark, 0)?;
+                Some((now, 0))
+            } else {
+                overlay.update(Some(mark.clone()))?;
+                None
+            };
+            self.layers.push(GuideLayer {
+                mark: mark.clone(),
+                overlay,
+                reveal,
+            });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Gdi::PtInRegion;
+
+    #[test]
+    fn animated_region_uses_full_bounds_and_reveals_no_future_ink() {
+        let points = [[100, 100], [130, 100], [130, 140]];
+        let bounds = stroke_bounds(&points, false).unwrap();
+        let first = ink_prefix(&points, 0, INK_STEPS).unwrap();
+        let early = stroke_region(&first, false, bounds).unwrap();
+        let complete = stroke_region(&points, false, bounds).unwrap();
+        let [left, top, _, _] = bounds;
+        // SAFETY: both regions are owned by this test and deleted once.
+        unsafe {
+            assert!(PtInRegion(early, 100 - left, 100 - top).as_bool());
+            assert!(!PtInRegion(early, 130 - left, 140 - top).as_bool());
+            assert!(PtInRegion(complete, 130 - left, 140 - top).as_bool());
+            let _ = DeleteObject(HGDIOBJ(early.0));
+            let _ = DeleteObject(HGDIOBJ(complete.0));
+        }
+    }
+
+    #[test]
+    fn palette_has_only_local_fixed_choices() {
+        assert_eq!(GuideColor::default(), GuideColor::White);
+        assert_eq!(GuideColor::White.next(), GuideColor::Cyan);
+        assert_eq!(GuideColor::Cyan.next(), GuideColor::Amber);
+        assert_eq!(GuideColor::Amber.next(), GuideColor::White);
     }
 }

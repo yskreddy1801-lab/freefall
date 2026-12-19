@@ -18,6 +18,15 @@ pub enum Mark {
 }
 
 impl Mark {
+    /// Display-only ink, including retained/named strokes.
+    pub fn ink(&self) -> Option<(&[[i32; 2]], bool)> {
+        match self {
+            Self::Stroke { points, wide } => Some((points, *wide)),
+            Self::Named { mark, .. } => mark.ink(),
+            _ => None,
+        }
+    }
+
     /// A visual destination for the companion, never an input coordinate.
     pub fn anchor(&self) -> Option<[i32; 2]> {
         match self {
@@ -31,6 +40,50 @@ impl Mark {
             Self::Label { rect: [x, y, _, _], .. } => Some([*x, *y]),
         }
     }
+}
+
+/// Return the arc-length prefix of a bounded ink path. Native clients can
+/// reveal a drawing at constant speed without changing its final geometry.
+pub fn ink_prefix(points: &[[i32; 2]], step: u32, steps: u32) -> Result<Vec<[i32; 2]>, String> {
+    if !(2..=65).contains(&points.len())
+        || points.iter().flatten().any(|v| !(-32768..=32768).contains(v))
+        || steps == 0
+        || step > steps
+    {
+        return Err("invalid Guide ink animation".into());
+    }
+    let length = |pair: &[[i32; 2]]| {
+        f64::from(pair[1][0] - pair[0][0]).hypot(f64::from(pair[1][1] - pair[0][1]))
+    };
+    let total: f64 = points.windows(2).map(length).sum();
+    if total == 0.0 {
+        return Err("empty Guide ink animation".into());
+    }
+    if step == steps {
+        return Ok(points.to_vec());
+    }
+    let mut remaining = total * f64::from(step) / f64::from(steps);
+    let mut prefix = vec![points[0]];
+    for pair in points.windows(2) {
+        let distance = length(pair);
+        if distance == 0.0 {
+            continue;
+        }
+        if remaining >= distance {
+            prefix.push(pair[1]);
+            remaining -= distance;
+        } else {
+            let fraction = remaining / distance;
+            let point = std::array::from_fn(|i| {
+                (f64::from(pair[0][i]) + f64::from(pair[1][i] - pair[0][i]) * fraction).round() as i32
+            });
+            if prefix.last() != Some(&point) {
+                prefix.push(point);
+            }
+            break;
+        }
+    }
+    Ok(prefix)
 }
 
 fn valid_id(id: &str) -> bool {
@@ -306,6 +359,34 @@ fn annotation(verb: &str, mut words: std::str::SplitWhitespace<'_>, m: Mapping) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ink_reveals_by_distance_and_preserves_endpoints() {
+        let points = [[0, 0], [10, 0], [10, 30]];
+        assert_eq!(ink_prefix(&points, 0, 4).unwrap(), [[0, 0]]);
+        assert_eq!(ink_prefix(&points, 1, 4).unwrap(), [[0, 0], [10, 0]]);
+        assert_eq!(ink_prefix(&points, 2, 4).unwrap(), [[0, 0], [10, 0], [10, 10]]);
+        assert_eq!(ink_prefix(&points, 4, 4).unwrap(), points);
+        assert!(ink_prefix(&points, 5, 4).is_err());
+        assert!(ink_prefix(&points, 0, 0).is_err());
+        assert!(ink_prefix(&[[0, 0], [0, 0]], 1, 4).is_err());
+        assert!(ink_prefix(&[[i32::MIN, 0], [0, 0]], 1, 4).is_err());
+    }
+
+    #[test]
+    fn named_ink_retains_geometry_and_width() {
+        let named = Mark::Named {
+            id: "ink".into(),
+            mark: Box::new(Mark::Stroke {
+                points: vec![[10, 10], [20, 30]],
+                wide: true,
+            }),
+            keep: true,
+        };
+        assert_eq!(named.ink(), Some((&[[10, 10], [20, 30]][..], true)));
+        assert_eq!(named.anchor(), Some([20, 30]));
+        assert!(Mark::Rect([0, 0, 10, 10]).ink().is_none());
+    }
 
     #[test]
     fn named_marks_and_erase_are_bounded_and_read_only() {

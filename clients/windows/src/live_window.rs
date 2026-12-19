@@ -27,7 +27,10 @@ enum VoiceTaskState {
     #[default]
     Idle,
     Armed(Instant),
-    Closing { text: String, deadline: Instant },
+    Closing {
+        text: String,
+        deadline: Instant,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -383,7 +386,12 @@ mod tests {
             VoiceTaskStep::None
         );
         task.arm(now);
-        for text in [None, Some("please type hello"), Some("SaiVa execute"), Some("SaiVa execute\nhello")] {
+        for text in [
+            None,
+            Some("please type hello"),
+            Some("SaiVa execute"),
+            Some("SaiVa execute\nhello"),
+        ] {
             assert_eq!(task.tick(now, true, true, text, false), VoiceTaskStep::None);
         }
         assert_eq!(
@@ -463,18 +471,36 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(
-            task.tick(Instant::now(), true, w.is_busy(), w.spoken_request(), w.joined_after_stop()),
+            task.tick(
+                Instant::now(),
+                true,
+                w.is_busy(),
+                w.spoken_request(),
+                w.joined_after_stop()
+            ),
             VoiceTaskStep::StopLive
         );
         w.stop();
         assert_eq!(
-            task.tick(Instant::now(), true, w.is_busy(), w.spoken_request(), w.joined_after_stop()),
+            task.tick(
+                Instant::now(),
+                true,
+                w.is_busy(),
+                w.spoken_request(),
+                w.joined_after_stop()
+            ),
             VoiceTaskStep::None
         );
         finish(&mut w);
         assert!(w.joined_after_stop());
         assert_eq!(
-            task.tick(Instant::now(), true, w.is_busy(), w.spoken_request(), w.joined_after_stop()),
+            task.tick(
+                Instant::now(),
+                true,
+                w.is_busy(),
+                w.spoken_request(),
+                w.joined_after_stop()
+            ),
             VoiceTaskStep::Submit("type hello".into())
         );
     }

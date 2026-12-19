@@ -37,8 +37,7 @@ all native binaries, launch plans, Start Menu shortcut, launcher open/close
 and uninstall. MSI is unsigned; CI success does not replace user acceptance.
 
 Remaining limits: foreground loss cancels Live; real cloud providers require
-credentials and separately approved test data. Guide renders bounded rectangles, ellipses, arrows, lines, text cards and numbered steps. Guide also supports bounded freehand stroke, pen and marker paths. Ink renders immediately, rather than animated. Named drawings can be replaced or erased individually, and explicitly retained until Clear or session cleanup. Custom styling and animation parity remain unimplemented. The status HUD is not the complete macOS animated
-companion. Native MCP supports private read-only attachment and separately approved Background tasks; unrestricted raw MCP command injection remains disabled; typed UIA actions are supported. Installer signing and physical acceptance remain release gates.
+credentials and separately approved test data. Guide renders bounded rectangles, ellipses, arrows, lines, text cards and numbered steps. Guide also supports bounded freehand stroke, pen and marker paths. Ink supports an optional local progressive reveal, and shapes offer a fixed local white/cyan/amber palette. Named drawings can be replaced or erased individually, and explicitly retained until Clear or session cleanup. Arbitrary planner-controlled styling and advanced animation parity remain unimplemented. The Windows companion now has its own animated face and local state-specific status; it is not the complete macOS animated companion. Native MCP supports private read-only attachment and separately approved Background tasks; unrestricted raw MCP command injection remains disabled; typed UIA actions are supported. Installer signing and physical acceptance remain release gates.
 
 
 ### Private MCP mode
@@ -74,7 +73,7 @@ The Windows CI smoke test records 20 distinct simulated UI request/response roun
 Request numbered steps and a short text label on an approved display; check that text is attributed to SaiVa AI Guide, never clickable, stays within screen bounds and expires. Verify clear and stop remove all drawings. Unsupported styling options and secret-soliciting annotation content must be refused.
 
 ### Guide companion movement and Live task handoff
-Opt in to the companion during Guide. Verify the companion eases toward a rendered Guide target without moving the OS cursor, capturing itself, or activating another window. In approved private Background mode, enter an available OpenAI Realtime model, start Live voice, approve microphone/speaker and speak a request. Verify Use spoken request is enabled only for a final user transcript; selecting it stops the Live session and stages the request for review, never sending it. Send after cleanup and verify target scope and confirmations. This is a reviewed voice-task handoff, not autonomous Realtime function-tool execution.
+Opt in to the companion during Guide. Verify its locally generated face blinks, changes expression for speaking/listening/approval states, and eases toward a rendered Guide target without moving the OS cursor, capturing itself, or activating another window. Check that the status text matches the active mode; Hide companion/Stop/Close must remove both child controls and the HUD. In approved private Background mode, enter an available OpenAI Realtime model, start Live voice, approve microphone/speaker and speak a request. Verify Use spoken request is enabled only for a final user transcript; selecting it stops the Live session and stages the request for review, never sending it. Send after cleanup and verify target scope and confirmations. This is a reviewed voice-task handoff, not autonomous Realtime function-tool execution.
 
 ### One-shot spoken Background task
 
@@ -87,6 +86,12 @@ In separately approved Private actions + local MCP mode, list accessibility elem
 
 ### Guide ink paths
 Ask Guide to draw a freehand path with `stroke`, `pen` or `marker`. Verify marker is wider, all coordinates map to the approved display, marks never move the mouse, and Clear/Stop removes every path. Verify paths outside the captured frame, repeated single-point paths, excessive points and unsupported options are rejected. CI parser tests exercise absolute and relative path geometry; physical desktop rendering remains a release check.
+
+### Local Guide color and ink motion
+
+In Guide mode, choose **Ink: On** to reveal new pen, marker and stroke paths progressively across approximately 900 milliseconds. The animation uses the full mapped path and updates a single capture-excluded, click-through native window; it does not animate the OS mouse. Animation defaults off, and switching it off completes any in-progress ink immediately. **Color** cycles white, cyan and amber independently of the model. Color applies to shapes and ink; attributed text cards retain their readable default appearance. Changing color redraws existing geometry at full length. Arbitrary model-controlled styling remains unsupported.
+
+Verify a long unequal-length path draws progressively by distance, completes correctly, remains capture-excluded throughout, and does not change focus. Toggle animation during a path, change color on retained and transient marks, replace/erase named marks, and Clear/Stop while animation is in progress. Verify no stale overlay survives and the drawing never sends input. CI checks prefix geometry, fixed palette and GDI regions without requiring a physical display; visual acceptance is separate.
 
 ### Named Guide drawings
 Use `@target` to name a supported mark; redraw with the same ID and verify only the replacement remains. Use `@target keep` to retain a mark; verify unnamed drawings expire while retained marks survive, `erase @target` removes only that mark, and Clear/Stop/Close removes all retained marks. Only eight marks may occupy the scene; retained marks are never displaced by transient ones. Anonymous keep, invalid IDs and region erase are refused.

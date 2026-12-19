@@ -90,6 +90,8 @@ mod app {
     use freefall_windows::live_window::{LiveWindow, VoiceTask, VoiceTaskStep};
     use freefall_windows::private_apps::{self, PrivateApp};
     use freefall_windows::voice_preview::{AutoNarration, VoicePreview, approved_text};
+    use freefall_windows::win::companion_hud::CompanionState;
+    use freefall_windows::win::guide_overlay::GuideColor;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -134,6 +136,8 @@ mod app {
     const LIVE_STAGE: i32 = 123;
     const LIVE_TEXT: i32 = 124;
     const LIVE_TASK_START: i32 = 125;
+    const GUIDE_ANIMATION: i32 = 126;
+    const GUIDE_COLOR: i32 = 127;
     const HOTKEY_ID: i32 = 900;
 
     #[derive(Default)]
@@ -153,6 +157,8 @@ mod app {
         private: bool,
         background: bool,
         guide: bool,
+        guide_color: GuideColor,
+        guide_animated: bool,
         drive: bool,
         mcp: bool,
         apps: Vec<PrivateApp>,
@@ -271,16 +277,24 @@ mod app {
         let (hud, enabled, armed, arm_allowed) = UI.with_borrow(|ui| {
             let status = if !ui.hud || ui.closing || !ui.preview.is_open() {
                 None
+            } else if ui.preview.phase == Phase::Stopping {
+                Some(CompanionState::Stopping)
+            } else if ui.preview.phase == Phase::Starting {
+                Some(CompanionState::Starting)
+            } else if ui.preview.confirmation().is_some() {
+                Some(CompanionState::AwaitingApproval)
             } else if ui.speech.phase == SpeechPhase::Recording {
-                Some("SaiVa AI | Listening locally")
+                Some(CompanionState::LocalListening)
+            } else if ui.live.is_busy() {
+                Some(CompanionState::Live)
             } else if ui.voice.is_busy() {
-                Some("SaiVa AI | Speaking")
+                Some(CompanionState::Speaking)
             } else if ui.preview.phase == Phase::Ready && ui.preview.busy {
-                Some("SaiVa AI | Working")
+                Some(CompanionState::Working)
             } else if ui.ptt_until.is_some() {
-                Some("SaiVa AI | Hold Ctrl+Alt+Space")
+                Some(CompanionState::Armed)
             } else {
-                Some("SaiVa AI | Session active")
+                Some(CompanionState::Active)
             };
             (status, ui.hud, ui.ptt_until.is_some(), ptt_available(ui))
         });
@@ -337,7 +351,12 @@ mod app {
         enable(hwnd, LIVE_STOP, live_state.1);
         enable(hwnd, LIVE_STAGE, live_state.2);
         set_text(hwnd, LIVE_TEXT, &live_state.3);
-        let marks = UI.with_borrow(|ui| ui.preview.guide_marks());
+        let (marks, color, animated, guide) =
+            UI.with_borrow(|ui| (ui.preview.guide_marks(), ui.guide_color, ui.guide_animated, ui.guide));
+        if guide {
+            set_text(hwnd, GUIDE_ANIMATION, if animated { "Ink: On" } else { "Ink: Off" });
+            set_text(hwnd, GUIDE_COLOR, color.label());
+        }
         let anchor = marks.last().and_then(|mark| mark.anchor());
         if HUD
             .with_borrow_mut(|hud_window| hud_window.update_at(hud, anchor))
@@ -346,7 +365,10 @@ mod app {
             UI.with_borrow_mut(|ui| ui.hud = false);
         }
         enable(hwnd, CLEAR_GUIDE, !marks.is_empty());
-        if GUIDE_OVERLAY.with_borrow_mut(|overlay| overlay.update(&marks)).is_err() {
+        if GUIDE_OVERLAY
+            .with_borrow_mut(|overlay| overlay.update_with_options(&marks, color, animated))
+            .is_err()
+        {
             UI.with_borrow_mut(|ui| ui.preview.clear_guide());
             set_text(
                 hwnd,
@@ -927,6 +949,22 @@ mod app {
                 UI.with_borrow_mut(|ui| ui.preview.clear_guide());
                 Ok(())
             }
+            GUIDE_ANIMATION => {
+                UI.with_borrow_mut(|ui| {
+                    if ui.guide {
+                        ui.guide_animated = !ui.guide_animated;
+                    }
+                });
+                Ok(())
+            }
+            GUIDE_COLOR => {
+                UI.with_borrow_mut(|ui| {
+                    if ui.guide {
+                        ui.guide_color = ui.guide_color.next();
+                    }
+                });
+                Ok(())
+            }
             HUD_TOGGLE => {
                 UI.with_borrow_mut(|ui| ui.hud = !ui.hud);
                 Ok(())
@@ -1373,10 +1411,26 @@ mod app {
                 child(
                     hwnd,
                     w!("BUTTON"),
-                    w!("Clear highlight"),
+                    w!("Clear marks"),
                     WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
                     CLEAR_GUIDE,
-                    [398, 448, 200, 32],
+                    [398, 448, 76, 32],
+                )?;
+                child(
+                    hwnd,
+                    w!("BUTTON"),
+                    w!("Ink: Off"),
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                    GUIDE_ANIMATION,
+                    [482, 448, 86, 32],
+                )?;
+                child(
+                    hwnd,
+                    w!("BUTTON"),
+                    w!("Color: White"),
+                    WS_TABSTOP.0 | BS_PUSHBUTTON as u32,
+                    GUIDE_COLOR,
+                    [576, 448, 94, 32],
                 )?;
             }
             child(
