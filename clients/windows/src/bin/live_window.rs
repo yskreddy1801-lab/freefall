@@ -62,8 +62,8 @@ mod app {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_MULTILINE,
-        ES_READONLY, GetDlgItem, GetForegroundWindow, GetMessageW, HMENU, IDC_ARROW, IDYES, IsDialogMessageW, KillTimer,
-        LoadCursorW, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW, PBT_APMRESUMEAUTOMATIC,
+        ES_READONLY, GetDlgItem, GetForegroundWindow, GetMessageW, HMENU, IDC_ARROW, IDYES, IsDialogMessageW,
+        KillTimer, LoadCursorW, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, MessageBoxW, PBT_APMRESUMEAUTOMATIC,
         PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PostQuitMessage, RegisterClassW, SW_SHOW, SetTimer, SetWindowTextW,
         ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CANCELMODE, WM_CLOSE, WM_COMMAND,
         WM_DESTROY, WM_HOTKEY, WM_POWERBROADCAST, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_BORDER, WS_CAPTION,
@@ -487,7 +487,8 @@ mod app {
                 ui.notifications = notifications;
                 if external && !screen && !notifications {
                     ui.session.status =
-                        "Background mode unavailable: Windows session notifications. Start Live remains available.".into();
+                        "Background mode unavailable: Windows session notifications. Start Live remains available."
+                            .into();
                 }
             });
             for (class, text, id, x, y, width, height, style) in [
@@ -619,7 +620,12 @@ mod app {
             assert!(cancel_on_focus_loss(false, false));
             assert!(!cancel_on_focus_loss(false, true));
             assert!(!cancel_on_focus_loss(true, false));
-            for event in [WTS_CONSOLE_DISCONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_LOGOFF] {
+            for event in [
+                WTS_CONSOLE_DISCONNECT,
+                WTS_REMOTE_DISCONNECT,
+                WTS_SESSION_LOCK,
+                WTS_SESSION_LOGOFF,
+            ] {
                 assert!(revoke_on_session_event(event));
             }
             assert!(!revoke_on_session_event(0));

@@ -25,7 +25,8 @@ param(
   [string] $WixVersion = "5.0.2",
   [ValidatePattern('^[0-9a-fA-F]{40}$')] [string] $SigningThumbprint,
   [string] $SignToolPath,
-  [switch] $RequireSigned
+  [switch] $RequireSigned,
+  [switch] $BuildExe
 )
 
 $ErrorActionPreference = "Stop"
@@ -182,5 +183,49 @@ if ($Signing) {
   Write-Host "Timestamped first-party binaries and MSI verified. Not published."
 } else {
   Write-Host "Unsigned developer preview. Not published."
+}
+if ($BuildExe) {
+  # Build the offline EXE around the exact MSI, already signed when required.
+  # The extension is pinned to the same WiX version; use an isolated local cache.
+  $BundleWork = Join-Path $Out "bundle-work"
+  if (Test-Path -LiteralPath $BundleWork) { Remove-Item -LiteralPath $BundleWork -Recurse -Force }
+  New-Item -ItemType Directory -Force -Path $BundleWork | Out-Null
+  $Wix = Join-Path $Tools "wix.exe"
+  $Extension = "WixToolset.Bal.wixext/$WixVersion"
+  $Bundle = Join-Path $Out "SaiVaAI-$Version-x64.exe"
+  Remove-Item -LiteralPath $Bundle, "$Bundle.sha256" -Force -ErrorAction SilentlyContinue
+  $UnsignedBundle = Join-Path $BundleWork "bundle.exe"
+  Push-Location $BundleWork
+  try {
+    & $Wix extension add $Extension
+    if ($LASTEXITCODE -ne 0) { throw "Cannot install pinned WiX bundle extension" }
+    # Load only the one assembly from this fresh, version-pinned local cache;
+    # do not resolve an extension from a signing runner's global cache.
+    $ExtensionDll = @(Get-ChildItem -LiteralPath $BundleWork -Recurse -Force -File -Filter "WixToolset.Bal.wixext.dll")
+    if ($ExtensionDll.Count -ne 1) { throw "Expected one pinned WiX bundle extension assembly" }
+    $ExtensionPath = $ExtensionDll[0].FullName
+    & $Wix build (Join-Path $Here "SaiVaBundle.wxs") -arch x64 -ext $ExtensionPath -d "Version=$Version" -d "MsiPath=$Msi" -o $UnsignedBundle
+    if ($LASTEXITCODE -ne 0) { throw "WiX EXE bootstrapper build failed" }
+    if ($Signing) {
+      # Burn caches the engine for repair/uninstall. Sign that engine before
+      # reattaching it, then sign and verify the complete embedded bundle.
+      $Engine = Join-Path $BundleWork "burn-engine.exe"
+      & $Wix burn detach $UnsignedBundle -engine $Engine
+      if ($LASTEXITCODE -ne 0) { throw "Cannot detach the Burn engine" }
+      Sign-SaiVaArtifact $Engine
+      & $Wix burn reattach $UnsignedBundle -engine $Engine -o $Bundle
+      if ($LASTEXITCODE -ne 0) { throw "Cannot reattach the signed Burn engine" }
+      Sign-SaiVaArtifact $Bundle
+    } else {
+      Copy-Item -LiteralPath $UnsignedBundle -Destination $Bundle -Force
+    }
+    $BundleHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Bundle).Hash
+    "{0}  {1}" -f $BundleHash.ToLowerInvariant(), [IO.Path]::GetFileName($Bundle) | Set-Content "$Bundle.sha256" -Encoding ascii
+    Write-Host "Built offline EXE installer: $Bundle"
+    Write-Host "sha256 $BundleHash"
+  } finally {
+    Pop-Location
+    Remove-Item -LiteralPath $BundleWork -Recurse -Force
+  }
 }
 Write-Host "Install for a test with: msiexec /i `"$Msi`""

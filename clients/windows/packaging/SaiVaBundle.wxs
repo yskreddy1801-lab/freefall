@@ -1,0 +1,16 @@
+<!-- Offline EXE bootstrapper for the exact MSI built and verified in CI. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
+  <Bundle Name="SaiVa AI"
+          Manufacturer="SaiVa AI"
+          Version="$(var.Version)"
+          UpgradeCode="4124863D-FACE-463E-A05F-CD86C45A6CB1"
+          Compressed="yes">
+    <BootstrapperApplication>
+      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" LicenseUrl="" />
+    </BootstrapperApplication>
+    <Chain>
+      <MsiPackage SourceFile="$(var.MsiPath)" Compressed="yes" Vital="yes" />
+    </Chain>
+  </Bundle>
+</Wix>

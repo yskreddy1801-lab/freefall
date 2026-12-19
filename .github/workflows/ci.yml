@@ -369,14 +369,14 @@ jobs:
         shell: pwsh
         run: |
           try {
-            & clients/windows/packaging/build-msi.ps1 -RequireSigned
+            & clients/windows/packaging/build-msi.ps1 -RequireSigned -BuildExe
             throw "Unsigned release was accepted"
           } catch {
             if ($_.Exception.Message -ne "A production build requires signing. Provision a protected code-signing key first.") { throw }
           }
-      - name: Build the pinned MSI
+      - name: Build the pinned MSI and offline EXE
         shell: pwsh
-        run: clients/windows/packaging/build-msi.ps1
+        run: clients/windows/packaging/build-msi.ps1 -BuildExe
       - name: Verify install, launcher and uninstall
         shell: pwsh
         run: clients/windows/packaging/test-msi.ps1 -Msi (Resolve-Path clients/windows/packaging/out/SaiVaAI-0.2.3-x64.msi).Path -TestSpeechInference
@@ -386,5 +386,16 @@ jobs:
           path: |
             clients/windows/packaging/out/SaiVaAI-0.2.3-x64.msi
             clients/windows/packaging/out/SaiVaAI-0.2.3-x64.msi.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify offline EXE install, launcher and uninstall
+        shell: pwsh
+        run: clients/windows/packaging/test-bundle.ps1 -Bundle (Resolve-Path clients/windows/packaging/out/SaiVaAI-0.2.3-x64.exe).Path
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: saiva-ai-windows-exe
+          path: |
+            clients/windows/packaging/out/SaiVaAI-0.2.3-x64.exe
+            clients/windows/packaging/out/SaiVaAI-0.2.3-x64.exe.sha256
           if-no-files-found: error
           retention-days: 7

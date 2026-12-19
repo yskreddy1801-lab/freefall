@@ -3,7 +3,7 @@
 # attestations. Never publishes: a maintainer reads the draft and publishes it.
 #   Freefall-macOS.dmg              scripts/build_dmg.sh, checked by scripts/check_dmg.sh
 #   Freefall-linux-x86_64.AppImage  clients/linux/packaging/build-appimage.sh
-#   SaiVaAI-windows-x64.msi         clients/windows/packaging/build-msi.ps1
+#   SaiVaAI-windows-x64.msi/.exe    clients/windows/packaging/build-msi.ps1
 #                                   (requires a protected release signing identity)
 # The DMG is ad-hoc signed until the signing secrets exist in the `release`
 # environment (MACOS_CERT_P12 as base64, MACOS_CERT_PASSWORD, MACOS_SIGN_ID);
@@ -151,7 +151,7 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
           rustup default "$RUST_TOOLCHAIN"
-      - name: Build and sign SaiVa AI MSI
+      - name: Build and sign SaiVa AI MSI and offline EXE
         id: sign
         shell: pwsh
         env:
@@ -171,6 +171,7 @@ jobs:
             SigningThumbprint = $env:SIGNING_THUMBPRINT
             SignToolPath = $env:SIGNTOOL_PATH
             RequireSigned = $true
+            BuildExe = $true
           }
           if ($env:PY_URL -or $env:PY_SHA256) {
             if (-not $env:PY_URL -or -not $env:PY_SHA256) { throw "Configure both Python overrides or neither" }
@@ -179,16 +180,22 @@ jobs:
           }
           & clients/windows/packaging/build-msi.ps1 @build
           $msi = "clients/windows/packaging/out/SaiVaAI-$version-x64.msi"
-          if (-not (Test-Path -LiteralPath $msi -PathType Leaf) -or -not (Test-Path -LiteralPath "$msi.sha256" -PathType Leaf)) {
-            throw "Signed installer or checksum missing"
+          $bundle = "clients/windows/packaging/out/SaiVaAI-$version-x64.exe"
+          foreach ($installer in @($msi, $bundle)) {
+            if (-not (Test-Path -LiteralPath $installer -PathType Leaf) -or -not (Test-Path -LiteralPath "$installer.sha256" -PathType Leaf)) {
+              throw "Signed installer or checksum missing: $installer"
+            }
           }
           "msi_path=$msi" >> $env:GITHUB_OUTPUT
+          "bundle_path=$bundle" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: signed-msi-candidate
+          name: signed-windows-candidate
           path: |
             ${{ steps.sign.outputs.msi_path }}
             ${{ steps.sign.outputs.msi_path }}.sha256
+            ${{ steps.sign.outputs.bundle_path }}
+            ${{ steps.sign.outputs.bundle_path }}.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -203,14 +210,14 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: signed-msi-candidate
+          name: signed-windows-candidate
           path: signed
       - name: Rust toolchain (pinned)
         shell: bash
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
           rustup default "$RUST_TOOLCHAIN"
-      - name: Verify the exact signed installer in a clean runner
+      - name: Verify the exact signed installers in a clean runner
         shell: pwsh
         env:
           TAG: ${{ github.ref_name }}
@@ -220,17 +227,24 @@ jobs:
           $version = $Matches[1]
           if ([string]::IsNullOrWhiteSpace($env:SIGNING_THUMBPRINT)) { throw "Expected release signer is required" }
           $msi = (Resolve-Path "signed/SaiVaAI-$version-x64.msi").Path
-          $expected = ((Get-Content -LiteralPath "$msi.sha256" -Raw).Trim() -split '\s+')[0]
-          if ($expected -notmatch '^[0-9a-fA-F]{64}$' -or (Get-FileHash -Algorithm SHA256 -LiteralPath $msi).Hash -ne $expected) {
-            throw "Signed MSI SHA-256 mismatch"
+          $bundle = (Resolve-Path "signed/SaiVaAI-$version-x64.exe").Path
+          foreach ($installer in @($msi, $bundle)) {
+            $expected = ((Get-Content -LiteralPath "$installer.sha256" -Raw).Trim() -split '\s+')[0]
+            if ($expected -notmatch '^[0-9a-fA-F]{64}$' -or (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash -ne $expected) {
+              throw "Signed installer SHA-256 mismatch: $installer"
+            }
           }
           & clients/windows/packaging/test-msi.ps1 -Msi $msi -SigningThumbprint $env:SIGNING_THUMBPRINT -TestSpeechInference
+          & clients/windows/packaging/test-bundle.ps1 -Bundle $bundle -SigningThumbprint $env:SIGNING_THUMBPRINT
           New-Item -ItemType Directory -Force -Path out | Out-Null
           Copy-Item -LiteralPath $msi -Destination out/SaiVaAI-windows-x64.msi
+          Copy-Item -LiteralPath $bundle -Destination out/SaiVaAI-windows-x64.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: release-msi
-          path: out/SaiVaAI-windows-x64.msi
+          name: release-windows
+          path: |
+            out/SaiVaAI-windows-x64.msi
+            out/SaiVaAI-windows-x64.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -287,6 +301,6 @@ jobs:
           d=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)
           case "$d" in
             true) gh release upload "$TAG" assets/* --clobber ;;
-            none) gh release create "$TAG" assets/* --draft --verify-tag --generate-notes --title "Freefall $TAG" ;;
+            none) gh release create "$TAG" assets/* --draft --verify-tag --generate-notes --title "SaiVa AI $TAG" ;;
             *) echo "::error::$TAG is already published; not uploading"; exit 1 ;;
           esac
