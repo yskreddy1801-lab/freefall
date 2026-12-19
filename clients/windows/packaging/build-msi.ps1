@@ -102,7 +102,11 @@ function Get-SaiVaBalExtension([string] $BundleWork) {
   }
   & dotnet nuget verify $Package --all | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "Pinned WiX extension package signature verification failed." }
-  Write-Host "Verified package SHA-256: $((Get-FileHash -Algorithm SHA256 -LiteralPath $Package).Hash)"
+  $PackageHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Package).Hash
+  Write-Host "Verified package SHA-256: $PackageHash"
+  if ($WixVersion -eq "5.0.2" -and $PackageHash -ne "22422B50A925477E33C2B5F78D2965A9A09C6622D17BA5AA5365B20EC662B7C8") {
+    throw "The pinned WiX Bal 5.0.2 package SHA-256 does not match the verified upstream artifact."
+  }
   $Extracted = Join-Path $BundleWork "package"
   [IO.Compression.ZipFile]::ExtractToDirectory($Package, $Extracted)
   $Spec = @(Get-ChildItem -LiteralPath $Extracted -Filter "*.nuspec" -File)
@@ -114,17 +118,20 @@ function Get-SaiVaBalExtension([string] $BundleWork) {
       $ManifestId.InnerText -ne "WixToolset.Bal.wixext" -or $ManifestVersion.InnerText -ne $WixVersion) {
     throw "Unexpected WiX package identity or version."
   }
-  # Use the exact standard path when it exists. Otherwise only accept a
-  # unique assembly of the expected name from this same verified package.
-  $ExtensionPath = Join-Path $Extracted "wixext5\WixToolset.Bal.wixext.dll"
+  # The signed Bal 5.0.2 NuGet package actually contains the renamed
+  # BootstrapperApplications assembly. Load that verified file directly rather
+  # than WiX's package-id-based cache resolver (which expects the legacy DLL).
+  $ExtensionPath = Join-Path $Extracted "wixext5\WixToolset.BootstrapperApplications.wixext.dll"
   if (-not (Test-Path -LiteralPath $ExtensionPath -PathType Leaf)) {
-    $MatchesInPackage = @(Get-ChildItem -LiteralPath $Extracted -Recurse -Force -File -Filter "WixToolset.Bal.wixext.dll")
+    $MatchesInPackage = @(Get-ChildItem -LiteralPath $Extracted -Recurse -Force -File | Where-Object {
+      $_.Name -in @("WixToolset.BootstrapperApplications.wixext.dll", "WixToolset.Bal.wixext.dll")
+    })
     if ($MatchesInPackage.Count -ne 1) {
       Write-Host "Verified package contents (first 80 entries):"
       Get-ChildItem -LiteralPath $Extracted -Recurse -Force -File | Select-Object -First 80 | ForEach-Object {
         Write-Host ("  {0} ({1} bytes)" -f $_.FullName.Substring($Extracted.Length + 1), $_.Length)
       }
-      throw "Verified WiX package does not contain exactly one required Bal extension assembly."
+      throw "Verified WiX package does not contain exactly one required bootstrapper extension assembly."
     }
     $ExtensionPath = $MatchesInPackage[0].FullName
   }
